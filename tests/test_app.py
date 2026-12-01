@@ -214,7 +214,7 @@ def main():
             # ---------- Actualización de versión ----------
             ctx3 = b.new_context(bypass_csp=True); pu = ctx3.new_page()
             pu.goto(BASE); pu.reload(); ready(pu); seed(pu, 1, 4)
-            sw = site / 'sw.js'; sw.write_text(sw.read_text().replace("VERSION = '0.1.0'", "VERSION = '0.1.1-test'"))
+            sw = site / 'sw.js'; sw.write_text(re.sub(r"VERSION = '[^']+'", "VERSION = '0.1.1-test'", sw.read_text(), count=1))
             pu.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update())")
             pu.wait_for_selector('#update-banner', timeout=10000)
             check('Aviso de versión nueva sin activarse solo', counts(pu)['sets'] == 4)

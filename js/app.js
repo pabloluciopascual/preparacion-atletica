@@ -2,6 +2,9 @@ import { APP_VERSION, SCHEMA_VERSION } from './config.js';
 import { openDB, getMeta, setMeta, previewImport, applyImport, clearAllData, listSnapshots, del, readAllData, countData, nowISO, setVersionChangeHandler } from './db.js';
 import { buildExport, exportFileName, exportToBlob, markExported, validateImport, createSnapshot, totalRecords } from './backup.js';
 import { el, toast, sheet, confirmSheet, formatDate, daysSince, formatBytes } from './ui.js';
+import { renderEntrenar, renderSesion, leaveSessionView, importInput } from './train.js';
+import { activeSession } from './session.js';
+import { getAll } from './db.js';
 
 const STORE_LABELS = {
   meta: 'Ajustes de la app',
@@ -25,20 +28,36 @@ const view = () => document.getElementById('view');
 
 // --- Navegación -----------------------------------------------------------
 
-const routes = { inicio: renderInicio, ajustes: renderAjustes };
+const routes = {
+  inicio: () => renderInicio(),
+  entrenar: () => renderEntrenar(render),
+  sesion: (id) => renderSesion(id, render),
+  ajustes: () => renderAjustes(),
+};
+const TAB_OF = { sesion: 'entrenar' };
 
 function currentRoute() {
-  const r = location.hash.replace(/^#\/?/, '').split('/')[0];
-  return routes[r] ? r : 'inicio';
+  const [r, param] = location.hash.replace(/^#\/?/, '').split('/');
+  return routes[r] ? { name: r, param } : { name: 'inicio' };
 }
 
-async function render() {
+let lastRoute = null;
+async function render(keepScroll = false) {
   const r = currentRoute();
-  document.querySelectorAll('.tabbar a').forEach(a => a.setAttribute('aria-current', a.dataset.route === r ? 'page' : 'false'));
+  const key = r.name + '/' + (r.param || '');
+  if (lastRoute !== key && r.name !== 'sesion') leaveSessionView();
+  const same = lastRoute === key;
+  lastRoute = key;
+  const y = window.scrollY;
+  document.body.classList.toggle('in-session', r.name === 'sesion');
+  const tab = TAB_OF[r.name] || r.name;
+  document.querySelectorAll('.tabbar a').forEach(a => a.setAttribute('aria-current', a.dataset.route === tab ? 'page' : 'false'));
   try {
-    const node = await routes[r]();
+    const node = await routes[r.name](r.param);
     view().replaceChildren(node);
+    if (keepScroll === true && same) window.scrollTo(0, y);
   } catch (e) {
+    console.error(e);
     view().replaceChildren(errorCard(e));
   }
 }
@@ -114,7 +133,17 @@ async function renderInicio() {
     el('a', { class: 'btn ghost', href: '#/ajustes/plan' }, 'Gestionar el plan'),
   );
 
-  const nodes = [pageHeader('Preparación atlética'), planCard];
+  const nodes = [pageHeader('Preparación atlética')];
+  const current = await activeSession();
+  if (current) {
+    nodes.push(el('section', { class: 'card accent-card' },
+      el('p', { class: 'eyebrow' }, 'Sesión en curso'),
+      el('h2', {}, current.templateName || 'Sesión libre'),
+      el('p', { class: 'muted' }, `Empezada ${formatDate(current.startedAt)}`),
+      el('a', { class: 'btn primary', href: `#/sesion/${current.id}`, id: 'btn-resume' }, 'Continuar sesión')));
+  }
+  nodes.push(planCard);
+  if (active && !current) nodes.push(el('a', { class: 'btn primary', href: '#/entrenar' }, 'Entrenar'));
 
   if (isIOS && !isStandalone()) {
     nodes.push(el('section', { class: 'card warn-card' },
@@ -129,9 +158,8 @@ async function renderInicio() {
     el('p', {}, backupStatusText(lastExportAt)),
     el('button', { class: 'btn primary', onclick: () => guarded(doExport) }, 'Crear copia ahora')));
 
-  nodes.push(el('section', { class: 'card muted-card' },
-    el('h2', {}, 'En desarrollo'),
-    el('p', { class: 'muted' }, 'Siguiente paso: registrar sesiones con tus plantillas.')));
+  const done = (await getAll('sessions')).filter(x => x.status === 'complete').sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''));
+  if (done[0]) nodes.push(el('p', { class: 'muted note' }, `Última sesión: ${done[0].templateName || 'Sesión libre'} · ${formatDate(done[0].startedAt, false)}`));
 
   return el('div', { class: 'stack' }, nodes);
 }
@@ -159,6 +187,16 @@ async function renderAjustes() {
       el('ul', { class: 'plain' }, plan.history.slice().reverse().map(h =>
         el('li', {}, `${h.status === 'active' ? 'Activado' : 'Pausado'} · ${formatDate(h.at)}`)))) : null,
   ));
+
+  // Rutinas
+  const tpls = data.templates.filter(t => !t.archived).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
+  const tplInput = importInput(render);
+  sections.push(el('section', { class: 'card', id: 'rutinas' },
+    el('h2', {}, 'Rutinas'),
+    tpls.length ? el('ul', { class: 'kv' }, tpls.map(t => el('li', {}, el('span', {}, t.name), el('strong', {}, `versión ${t.currentVersion}`))))
+      : el('p', { class: 'muted' }, 'Todavía no has importado ninguna rutina.'),
+    el('p', { class: 'muted' }, `${data.exercises.length} ejercicios guardados. Al importar una rutina que ya existe se crea una versión nueva; las anteriores y tu historial se conservan.`),
+    el('button', { class: 'btn', id: 'btn-import-tpl-settings', onclick: () => tplInput.click() }, 'Importar rutinas'), tplInput));
 
   // Copias
   const fileInput = el('input', { type: 'file', accept: '.json,application/json', class: 'hidden', id: 'import-input',
@@ -197,7 +235,7 @@ async function renderAjustes() {
   // Borrar
   sections.push(el('section', { class: 'card danger-card', id: 'borrar' },
     el('h2', {}, 'Borrar todos los datos'),
-    el('p', { class: 'muted' }, 'Elimina sesiones, series, plantillas y ajustes de esta app. No afecta a otras apps.'),
+    el('p', { class: 'muted' }, 'Elimina sesiones, series, rutinas, ejercicios y ajustes de esta app. No afecta a otras apps.'),
     el('button', { class: 'btn danger', id: 'btn-wipe', onclick: () => guarded(() => wipeFlow(counts)) }, 'Borrar todos los datos…')));
 
   // Acerca de
@@ -447,13 +485,17 @@ async function start() {
 
   window.addEventListener('hashchange', async () => {
     await render();
-    const sub = location.hash.split('/')[2];
-    if (sub) document.getElementById(sub)?.scrollIntoView({ block: 'start' });
+    const { name, param } = currentRoute();
+    if (name === 'sesion') {
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center' }));
+    } else if (param) document.getElementById(param)?.scrollIntoView({ block: 'start' });
     else window.scrollTo(0, 0);
   });
   await render();
-  const sub = location.hash.split('/')[2];
-  if (sub) document.getElementById(sub)?.scrollIntoView({ block: 'start' });
+  const first = currentRoute();
+  if (first.name === 'sesion') requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center' }));
+  else if (first.param) document.getElementById(first.param)?.scrollIntoView({ block: 'start' });
   registerSW();
 }
 

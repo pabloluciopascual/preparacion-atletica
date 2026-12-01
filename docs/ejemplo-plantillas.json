@@ -1,0 +1,47 @@
+{
+ "format": "preparacion-atletica.templates",
+ "formatVersion": 1,
+ "description": "Ejemplo genérico con todos los tipos de medida y de bloque.",
+ "exercises": [
+  { "id": "back-squat", "name": "Sentadilla trasera", "nameEn": "Back squat", "category": "strength", "equipment": "barbell", "fields": ["load", "reps"], "loadType": "total" },
+  { "id": "goblet-squat", "name": "Goblet squat", "category": "strength", "equipment": "kettlebell", "fields": ["load", "reps"], "loadType": "total", "load": { "options": [8, 12, 16, 20, 24] } },
+  { "id": "walking-lunge", "name": "Zancada caminando", "category": "strength", "equipment": "dumbbell", "fields": ["load", "reps"], "loadType": "perHand", "unilateral": true },
+  { "id": "chin-up", "name": "Dominada supina", "category": "strength", "equipment": "bodyweight", "fields": ["load", "reps"], "loadType": "added", "notes": "0 = peso corporal; negativo = asistencia." },
+  { "id": "broad-jump", "name": "Salto horizontal", "category": "power", "equipment": "none", "fields": ["reps"], "optionalFields": ["distance"] },
+  { "id": "side-plank", "name": "Plancha lateral", "category": "isometric", "equipment": "none", "fields": ["time"], "unilateral": true },
+  { "id": "farmer-carry", "name": "Farmer carry", "category": "carry", "equipment": "dumbbell", "fields": ["load", "distance"], "loadType": "perHand" },
+  { "id": "rower", "name": "Remo ergómetro", "category": "cardio", "equipment": "rower", "fields": ["time", "distance"], "optionalFields": ["watts", "hr", "rpe"] },
+  { "id": "hip-mobility", "name": "Movilidad de cadera", "category": "mobility", "equipment": "none", "fields": [] }
+ ],
+ "templates": [
+  {
+   "id": "ejemplo-full-body",
+   "name": "Ejemplo · Full body",
+   "description": "45 min aprox.",
+   "notes": "Plantilla de demostración.",
+   "blocks": [
+    { "id": "calentamiento", "name": "Calentamiento", "type": "sets", "durationMin": 6, "items": [
+      { "exercise": "rower", "sets": 1, "target": { "time": 300 }, "fields": ["time"], "notes": "Suave." },
+      { "exercise": "hip-mobility", "sets": 1 }
+    ] },
+    { "id": "fuerza", "name": "Fuerza", "type": "sets", "items": [
+      { "exercise": "back-squat", "sets": 3, "target": { "reps": [5, 6], "rir": [2, 3] }, "restSec": [120, 180] },
+      { "exercise": "chin-up", "sets": 3, "target": { "load": 0, "reps": [5, 8] }, "restSec": [120, 180] },
+      { "exercise": "walking-lunge", "sets": 2, "target": { "reps": 8 }, "restSec": [60, 90] }
+    ] },
+    { "id": "potencia", "name": "Potencia", "type": "sets", "items": [
+      { "exercise": "broad-jump", "sets": 3, "target": { "reps": 3 }, "restSec": 90 }
+    ] },
+    { "id": "emom", "name": "EMOM", "type": "emom", "rounds": 3, "intervalSec": 60, "durationMin": 9,
+      "notes": "Reduce repeticiones si la técnica se degrada.", "items": [
+      { "exercise": "goblet-squat", "sets": 3, "target": { "reps": 8 } },
+      { "exercise": "side-plank", "sets": 3, "target": { "time": 20 } },
+      { "exercise": "farmer-carry", "sets": 3, "target": { "distance": 20 } }
+    ] },
+    { "id": "final", "name": "Intervalos", "type": "intervals", "rounds": 4, "workSec": 30, "restSec": 90, "optional": true, "items": [
+      { "exercise": "rower", "sets": 4, "target": { "time": 30, "rpe": 8 }, "fields": ["time", "distance", "rpe"] }
+    ] }
+   ]
+  }
+ ]
+}

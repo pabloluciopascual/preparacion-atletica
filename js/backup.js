@@ -37,6 +37,7 @@ export function validateImport(text) {
   catch { return { ok: false, error: 'El archivo no es un JSON válido.' }; }
 
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: 'El archivo no tiene el formato de una copia.' };
+  if (obj.format === 'preparacion-atletica.templates') return { ok: false, error: 'Este archivo es de rutinas, no una copia de seguridad. Impórtalo desde Entrenar o Ajustes → Rutinas.' };
   if (obj.app !== APP_ID) return { ok: false, error: 'Este archivo no es una copia de esta aplicación.' };
   const v = obj.schemaVersion;
   if (!Number.isInteger(v) || v < 1) return { ok: false, error: 'La copia no indica una versión de formato válida.' };

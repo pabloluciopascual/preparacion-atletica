@@ -44,7 +44,7 @@ export function sheet({ title, content, actions = [], dismissable = true }) {
         },
       }, a.label)));
     dlg.append(el('h2', { class: 'sheet-title' }, title), el('div', { class: 'sheet-body' }, content), footer);
-    dlg.addEventListener('cancel', (e) => { if (!dismissable) e.preventDefault(); else close(null); });
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); if (dismissable) close(undefined); });
     document.body.append(dlg);
     dlg.showModal();
   });

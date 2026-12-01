@@ -136,6 +136,24 @@ export async function getAll(store) {
   return reqP(db.transaction(store).objectStore(store).getAll());
 }
 
+export async function getByIndex(store, index, value) {
+  const db = await openDB();
+  return reqP(db.transaction(store).objectStore(store).index(index).getAll(value));
+}
+
+// Escribe varios registros en varios almacenes en una única transacción.
+// writes: [{ store, record }] ; deletes: [{ store, key }]
+export async function writeMany(writes, deletes = []) {
+  const stores = [...new Set([...writes.map(w => w.store), ...deletes.map(d => d.store)])];
+  if (!stores.length) return;
+  const db = await openDB();
+  const tx = db.transaction(stores, 'readwrite');
+  const done = txDone(tx);
+  for (const d of deletes) tx.objectStore(d.store).delete(d.key);
+  for (const w of writes) tx.objectStore(w.store).put(w.record);
+  await done;
+}
+
 export async function get(store, key) {
   const db = await openDB();
   return reqP(db.transaction(store).objectStore(store).get(key));
