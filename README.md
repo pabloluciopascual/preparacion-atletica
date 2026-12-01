@@ -65,6 +65,24 @@ No cambies después el nombre del repositorio: la dirección de la app cambiarí
 2. Si cambia la estructura de datos: subir `SCHEMA_VERSION` y añadir la migración en `js/schema.js`. Nunca borrar campos sin migrarlos.
 3. Subir los archivos. En la app aparecerá «Hay una versión nueva» → Actualizar. Las actualizaciones nunca tocan los datos.
 
+## Volver a una versión anterior del código
+
+Cada versión publicada lleva una etiqueta git (`v0.1.0`, `v0.2.0`…). Antes de volver atrás hay que distinguir dos casos.
+
+**La versión problemática no cambió el formato de datos** (mismo `SCHEMA_VERSION`): se puede volver directamente al código anterior (`git revert` y publicar).
+
+**La versión problemática sí cambió el formato de datos**: nunca se publica código con un `SCHEMA_VERSION` menor. Se publica una versión correctiva nueva que conserva el formato y las migraciones, y deshace solo la parte que falla. Motivo: el iPhone ya tiene la base de datos en el formato nuevo, y un código antiguo no puede abrirla.
+
+Protecciones incluidas en la app:
+- Antes de migrar a un formato nuevo, se guarda automáticamente una copia interna con los datos tal como estaban.
+- Si por error se publica un código más antiguo que los datos, la app muestra un aviso y no modifica nada. Al publicar la versión correcta, todo vuelve a funcionar.
+- Una copia de un formato más nuevo se rechaza en una app más antigua, sin modificar nada.
+- Las copias de formatos antiguos se convierten al importarlas en versiones nuevas.
+
+Regla para diseñar migraciones: solo añadir (almacenes, campos opcionales, índices) y trasladar los datos cuando algo cambie de sitio. Nunca borrar información sin trasladarla.
+
+Pruebas: `python3 tests/test_migration.py` simula un formato 2, la migración y la vuelta atrás.
+
 ## Copias de seguridad y recuperación
 
 - **Ajustes → Crear copia**: genera un `.json` completo (con versión de formato y fecha). En iPhone, «Guardar en Archivos» → iCloud Drive u otra carpeta.

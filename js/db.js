@@ -56,9 +56,56 @@ function runLocalDataMigration(tx, version) {
   }
 }
 
+export class NewerDataError extends Error {
+  constructor(found) {
+    super(`Los datos guardados usan el formato ${found}, más nuevo que el de esta versión de la app (${SCHEMA_VERSION}). No se ha modificado nada. Actualiza la app o pide una versión corregida.`);
+    this.name = 'NewerDataError';
+  }
+}
+
+async function existingVersion() {
+  try {
+    const list = await indexedDB.databases?.();
+    if (!list) return null;               // navegador sin esta función
+    return list.find(d => d.name === DB_NAME)?.version ?? 0;
+  } catch { return null; }
+}
+
+// Antes de migrar a un formato nuevo, guarda una copia interna con los datos
+// tal como estaban (abriendo la base en su versión actual, sin modificarla).
+async function snapshotBeforeMigration(fromVersion) {
+  const db = await new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, fromVersion);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    r.onupgradeneeded = () => { r.transaction.abort(); };
+  });
+  try {
+    const stores = DATA_STORES.filter(s => db.objectStoreNames.contains(s));
+    if (!db.objectStoreNames.contains('snapshots')) return;
+    const rtx = db.transaction(stores);
+    const data = Object.fromEntries(await Promise.all(stores.map(async s => [s, await reqP(rtx.objectStore(s).getAll())])));
+    const exportedAt = nowISO();
+    const counts = countData(data);
+    const payload = { app: 'preparacion-atletica', schemaVersion: fromVersion, appVersion: 'anterior', exportedAt, counts, data };
+    const wtx = db.transaction('snapshots', 'readwrite');
+    wtx.objectStore('snapshots').put({ id: newId(), createdAt: exportedAt, reason: `Antes de actualizar el formato de datos (${fromVersion} → ${SCHEMA_VERSION})`, auto: false, schemaVersion: fromVersion, appVersion: 'anterior', counts, payload });
+    await txDone(wtx);
+  } finally { db.close(); }
+}
+
 export function openDB() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  dbPromise = (async () => {
+    const found = await existingVersion();
+    if (found != null && found > SCHEMA_VERSION) throw new NewerDataError(found);
+    if (found != null && found > 0 && found < SCHEMA_VERSION) await snapshotBeforeMigration(found);
+    return openCurrent();
+  })().catch(e => { dbPromise = null; throw e; });
+  return dbPromise;
+}
+
+function openCurrent() {
+  return new Promise((resolve, reject) => {
     if (!('indexedDB' in self)) { reject(new Error('Este navegador no permite guardar datos (IndexedDB no disponible).')); return; }
     const req = indexedDB.open(DB_NAME, SCHEMA_VERSION);
     req.onupgradeneeded = (e) => {
@@ -75,9 +122,13 @@ export function openDB() {
       db.onversionchange = () => { db.close(); dbPromise = null; onVersionChange(); };
       resolve(db);
     };
-    req.onerror = () => { dbPromise = null; reject(req.error); };
+    req.onerror = () => {
+      const err = req.error;
+      // Navegadores sin indexedDB.databases(): la protección llega por aquí.
+      if (err?.name === 'VersionError') reject(new NewerDataError('desconocido (más nuevo)'));
+      else reject(err);
+    };
   });
-  return dbPromise;
 }
 
 export async function getAll(store) {

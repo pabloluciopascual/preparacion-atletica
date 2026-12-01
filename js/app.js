@@ -405,9 +405,12 @@ async function registerSW() {
         if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(w);
       });
     });
+    // Solo se recarga al cambiar de versión, no en la primera instalación.
+    let controlled = !!navigator.serviceWorker.controller;
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloading) return; reloading = true; location.reload();
+      const wasControlled = controlled; controlled = true;
+      if (!wasControlled || reloading) return; reloading = true; location.reload();
     });
   } catch (e) {
     console.warn('No se pudo registrar el service worker', e);
