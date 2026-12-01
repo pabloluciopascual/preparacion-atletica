@@ -750,7 +750,6 @@ async function adjustSheet(ctx, x, draftFor) {
   const paint = () => {
     const pend = pendingNums();
     if (st.scope !== 'all' && !pend.includes(st.scope)) { st.scope = 'all'; loadValues(); }
-    const rr = restR();
     holder.replaceChildren(
       el('p', { class: 'field-label' }, m.doneTotal ? `Series (${m.doneTotal === 1 ? 'la ya hecha se conserva' : `las ${m.doneTotal} ya hechas se conservan`})` : 'Series'),
       miniStepper('series', () => st.sets, v => { st.sets = v; }, v => String(v), (v, d) => Math.min(50, Math.max(Math.max(1, m.doneTotal), v + d)), 1, 50, 'adj-sets'),
@@ -769,8 +768,8 @@ async function adjustSheet(ctx, x, draftFor) {
         return row;
       })) : null,
       el('p', { class: 'field-label' }, 'Descanso (mínimo y máximo)'),
-      miniStepper('mín', () => rr.min, v => setRest(v, restR().max), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? 60 : null) : (v + d * 15 <= 0 ? null : v + d * 15), 0, 0, 'adj-rest-min'),
-      miniStepper('máx', () => rr.max, v => setRest(restR().min ?? v, v), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? Math.max(60, (restR().min || 0) + 30) : null) : (v + d * 15 <= (restR().min || 0) ? null : v + d * 15), 0, 0, 'adj-rest-max'),
+      miniStepper('mín', () => restR().min, v => setRest(v, restR().max), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? 60 : null) : (v + d * 15 <= 0 ? null : v + d * 15), 0, 0, 'adj-rest-min'),
+      miniStepper('máx', () => restR().max, v => setRest(restR().min ?? v, v), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? Math.max(60, (restR().min || 0) + 30) : null) : (v + d * 15 <= (restR().min || 0) ? null : v + d * 15), 0, 0, 'adj-rest-max'),
       el('p', { class: 'muted small-text' }, 'Los cambios solo afectan a esta sesión. La rutina no se modifica.'));
   };
   paint();

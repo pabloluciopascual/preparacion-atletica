@@ -2,7 +2,10 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.3.0 · 1/12/2026
+## 0.3.1 · 1/12/2026
+- Corrige los botones + y − del descanso en «Ajustar», que no respondían.
+
+## 0.3.0 · 1/12/2026 · commit `6e3ec97`
 - Cronómetro de descanso automático al confirmar cada serie con descanso previsto:
   - botones −30 s, +30 s, pausa, reiniciar y terminar;
   - en rangos (p. ej. 2:00–3:00), señal al mínimo y al máximo, y después sigue contando el tiempo extra;

@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.3.0** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
+Versión actual: **0.3.1** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 

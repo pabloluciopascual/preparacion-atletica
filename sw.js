@@ -4,7 +4,7 @@
 // - No accede a IndexedDB: las actualizaciones no pueden borrar registros.
 // - Para publicar una versión nueva basta con cambiar VERSION (y APP_VERSION en js/config.js).
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const PREFIX = 'pfa-';
 const CACHE = `${PREFIX}shell-${VERSION}`;
 
