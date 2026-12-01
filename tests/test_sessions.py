@@ -187,6 +187,39 @@ def main():
             check('Referencia de la última vez, distinta de lo previsto', 'Última vez' in card and 'Previsto hoy' in card and '100' in card, card[:300])
             check('Serie 1 rellenada con lo hecho la última vez', '100' in pg.inner_text('.current .step-val'))
 
+            # --- Contexto de las referencias: el remo del calentamiento no es el de los intervalos ---
+            warm = pg.locator('.card.item', has_text='Remo ergómetro').nth(0)
+            warm.locator('.item-head').click(); pg.wait_for_timeout(150)
+            check('Mismo hueco: referencia del calentamiento anterior', 'Última vez' in pg.locator('.card.item.focused').inner_text())
+            pg.locator('.card.item', has_text='Remo ergómetro').nth(1).locator('.item-head').click(); pg.wait_for_timeout(150)
+            t_int = pg.locator('.card.item.focused').inner_text()
+            check('Intervalos: no usa los valores del calentamiento', 'Sin referencias anteriores en este contexto' in t_int and '5:00' not in t_int.split('Previsto hoy')[1].split('Ronda')[0], t_int[:250])
+
+            # --- EMOM: orden de las estaciones dentro de cada ronda ---
+            focus('Goblet squat')
+            order = []
+            for _ in range(4):
+                cur = pg.locator('.card.item.focused')
+                order.append((cur.locator('.item-name').inner_text(), pg.inner_text('.current .current-top span >> nth=0')))
+                confirm()
+            expected = [('Goblet squat', 'Ronda 1 de 3'), ('Plancha lateral', 'Ronda 1 de 3'), ('Farmer carry', 'Ronda 1 de 3'), ('Goblet squat', 'Ronda 2 de 3')]
+            check('EMOM: estación 1, 2, 3 de la ronda 1 y después la ronda 2', order == expected, order)
+
+            # --- Contexto equivalente en otra plantilla ---
+            pg.click('#btn-finish'); pg.wait_for_selector('#btn-finish-confirm'); pg.click('#btn-finish-confirm'); pg.wait_for_timeout(300)
+            d3 = json.loads(v2.read_text())
+            d3['templates'].append({'id': 'ejemplo-cardio', 'name': 'Ejemplo · Cardio', 'blocks': [
+                {'id': 'c', 'type': 'sets', 'items': [{'exercise': 'rower', 'sets': 1, 'target': {'time': 600}, 'fields': ['time']}]},
+                {'id': 'i', 'type': 'intervals', 'rounds': 2, 'items': [{'exercise': 'rower', 'sets': 2, 'target': {'time': 60}, 'fields': ['time', 'watts']}]}]})
+            v3 = root / 'v3.json'; v3.write_text(json.dumps(d3))
+            pg.goto(BASE + '#/entrenar'); pg.wait_for_selector('#btn-import-tpl')
+            pg.set_input_files('#tpl-input', str(v3)); pg.wait_for_selector('#btn-tpl-confirm'); pg.click('#btn-tpl-confirm'); pg.locator('.tpl-card', has_text='Cardio').wait_for()
+            pg.locator('.tpl-card', has_text='Ejemplo · Cardio').get_by_text('Empezar').click(); pg.wait_for_selector('.current')
+            t_c = pg.locator('.card.item.focused').inner_text()
+            check('Otra rutina, mismo contexto (series, tiempo): usa la referencia y dice de dónde viene', 'Última vez' in t_c and 'Full body' in t_c, t_c[:200])
+            pg.locator('.card.item', has_text='Remo ergómetro').nth(1).locator('.item-head').click(); pg.wait_for_timeout(150)
+            check('Otra rutina, contexto distinto (intervalos con vatios): sin referencia', 'Sin referencias anteriores en este contexto' in pg.locator('.card.item.focused').inner_text())
+
             check('Sin errores de JavaScript', not errors, errors)
             check('Ninguna petición externa', not external, external[:3])
             b.close()

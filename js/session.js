@@ -76,21 +76,43 @@ export async function unconfirmSet(session, item, setNumber) {
   await writeMany([], existing.map(x => ({ store: 'sets', key: x.id })));
 }
 
-// Referencia de la última vez. Prioridad: el mismo hueco de la misma plantilla
-// (p. ej. «Air Bike» del final de A, no el del calentamiento); si no existe,
-// la última sesión con ese ejercicio. Nunca sesiones descartadas.
-export async function previousFor(exerciseId, excludeSessionId, { templateId = null, itemId = null } = {}) {
+// Referencia de la última vez, siempre en el mismo contexto:
+//  1. El mismo hueco de la misma plantilla (p. ej. el Air Bike del final de A).
+//  2. Si no existe, el mismo ejercicio en un hueco equivalente de otra sesión:
+//     mismo tipo de bloque (series, EMOM, intervalos, circuito) y mismos datos
+//     registrados. Así no se mezcla un calentamiento con intervalos o cardio continuo.
+//  3. Si no hay nada equivalente, no se muestra referencia.
+// Nunca se usan sesiones descartadas.
+export function contextKey(block, item, exercise) {
+  return `${block?.type || 'sets'}|${(item?.fields || exercise?.fields || []).join(',')}`;
+}
+
+function itemInPlan(session, itemId) {
+  for (const b of session.plan?.blocks || []) for (const it of b.items || []) if (it.id === itemId) return { block: b, item: it };
+  return null;
+}
+
+export async function previousFor(exerciseId, excludeSessionId, { templateId = null, itemId = null, context = null, exerciseFields = [] } = {}) {
   const sessions = new Map((await getAll('sessions')).map(s => [s.id, s]));
   const sets = (await getByIndex('sets', 'exerciseId', exerciseId))
     .filter(s => s.sessionId !== excludeSessionId && sessions.get(s.sessionId) && sessions.get(s.sessionId).status !== 'discarded');
   if (!sets.length) return null;
-  const sameSlot = templateId && itemId ? sets.filter(s => s.itemId === itemId && sessions.get(s.sessionId).templateId === templateId) : [];
-  const pool = sameSlot.length ? sameSlot : sets;
+  let pool = templateId && itemId ? sets.filter(s => s.itemId === itemId && sessions.get(s.sessionId).templateId === templateId) : [];
+  let kind = 'sameSlot';
+  if (!pool.length && context) {
+    pool = sets.filter(s => {
+      const found = itemInPlan(sessions.get(s.sessionId), s.itemId);
+      return found && contextKey(found.block, found.item, { fields: exerciseFields }) === context;
+    });
+    kind = 'sameContext';
+  }
+  if (!pool.length) return null;
   const latest = pool.reduce((a, b) => ((a.completedAt || '') > (b.completedAt || '') ? a : b));
   const sess = sessions.get(latest.sessionId);
   let chosen = pool.filter(s => s.sessionId === sess.id);
-  if (!sameSlot.length) { const firstItem = chosen.sort((a, b) => (a.completedAt || '').localeCompare(b.completedAt || ''))[0].itemId; chosen = chosen.filter(s => s.itemId === firstItem); }
-  return { session: sess, sets: chosen.sort((a, b) => a.setNumber - b.setNumber || sideOrder(a.side) - sideOrder(b.side)) };
+  const firstItem = [...chosen].sort((a, b) => (a.completedAt || '').localeCompare(b.completedAt || ''))[0].itemId;
+  chosen = chosen.filter(s => s.itemId === firstItem);
+  return { session: sess, kind, sets: chosen.sort((a, b) => a.setNumber - b.setNumber || sideOrder(a.side) - sideOrder(b.side)) };
 }
 
 export async function finishSession(session, { rpe, notes }) {

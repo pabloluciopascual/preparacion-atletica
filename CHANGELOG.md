@@ -14,6 +14,9 @@ Cada versión publicada corresponde a un commit de `main`. Para volver a una ver
   - referencia de la última vez, distinta de lo previsto;
   - series extra.
 - Tipos de medida: carga, repeticiones, tiempo, distancia, cardio (W, rpm, ppm, kcal, RPE) y «marcar como hecho». Bloques: series, EMOM, intervalos y circuito (sin temporizadores todavía).
+- Referencias de la última vez siempre en el mismo contexto: primero el mismo hueco de la misma rutina, después un hueco equivalente (mismo tipo de bloque y mismos datos). Si no hay ninguno, no se muestra referencia.
+- EMOM, circuitos e intervalos se recorren por rondas: estaciones 1, 2, 3… de cada ronda, en orden.
+- La sesión avanza desde donde estás, sin volver a lo que te hayas saltado.
 - Sesión en curso: se reanuda tras cerrar la app. Al terminar: RPE, notas y molestias, todos opcionales. Descartar una sesión no la borra.
 
 ## 0.1.0 · 1/12/2026 · commit `5ee4517`

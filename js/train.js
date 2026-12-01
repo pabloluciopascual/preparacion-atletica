@@ -8,11 +8,12 @@ import {
   formatTarget, formatNum, formatTime, loadConfig,
 } from './templates.js';
 import {
-  activeSession, startFromTemplate, setsOf, saveSet, unconfirmSet, previousFor,
+  activeSession, startFromTemplate, setsOf, saveSet, unconfirmSet, previousFor, contextKey,
   finishSession, discardSession, updateSession, addWellnessNote, plannedSets,
 } from './session.js';
 
-const ui = { focusItemId: null, drafts: new Map(), timer: null, sessionId: null };
+const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), timer: null, sessionId: null };
+const ROUND_BLOCKS = new Set(['emom', 'circuit', 'intervals']);
 
 export function leaveSessionView() {
   clearInterval(ui.timer); ui.timer = null;
@@ -330,17 +331,43 @@ function draftFromSaved(group, ex, item) {
 export async function renderSesion(id, rerender) {
   const session = await get('sessions', id);
   if (!session) return el('section', { class: 'card' }, el('h2', {}, 'Sesión no encontrada'), el('a', { class: 'btn', href: '#/entrenar' }, 'Volver'));
-  if (ui.sessionId !== id) { ui.sessionId = id; ui.focusItemId = null; ui.drafts.clear(); }
+  if (ui.sessionId !== id) { ui.sessionId = id; ui.focusItemId = null; ui.anchorItemId = null; ui.drafts.clear(); }
   const exercises = new Map((await getAll('exercises')).map(e => [e.id, e]));
   const sets = await setsOf(id);
   const items = (session.plan?.blocks || []).flatMap(b => b.items.map(it => ({ block: b, item: it })));
-    const prevs = new Map(await Promise.all(items.map(async x => [x.item.id, await previousFor(x.item.exerciseId, id, { templateId: session.templateId, itemId: x.item.id })])));
+    const prevs = new Map(await Promise.all(items.map(async x => {
+    const ex = exercises.get(x.item.exerciseId);
+    return [x.item.id, await previousFor(x.item.exerciseId, id, {
+      templateId: session.templateId, itemId: x.item.id,
+      context: contextKey(x.block, x.item, ex), exerciseFields: ex?.fields || [] })];
+  })));
   const byItem = new Map(items.map(x => [x.item.id, groupBySet(sets.filter(s => s.itemId === x.item.id))]));
   const pendingOf = x => { const g = byItem.get(x.item.id); for (let n = 1; n <= plannedSets(session, x.item); n++) if (!g.has(n)) return n; return null; };
 
   const readOnly = session.status !== 'in_progress';
+  // En EMOM, circuitos e intervalos se avanza por rondas: estación 1, 2, 3… de la
+  // ronda 1, después la ronda 2. En bloques de series, ejercicio a ejercicio.
+  const nextIn = (cands) => {
+    const pend = cands.filter(x => pendingOf(x) != null);
+    if (!pend.length) return null;
+    if (ROUND_BLOCKS.has(pend[0].block.type)) {
+      const sameBlock = pend.filter(x => x.block.id === pend[0].block.id);
+      const minRound = Math.min(...sameBlock.map(pendingOf));
+      return sameBlock.find(x => pendingOf(x) === minRound);
+    }
+    return pend[0];
+  };
+  // Se sigue desde el último ejercicio tocado o confirmado (ui.anchorItemId), sin volver
+  // atrás a lo que se haya saltado; solo si no queda nada por delante se vuelve al principio.
+  const required = x => !x.item.optional && !x.block.optional;
   let focus = items.find(x => x.item.id === ui.focusItemId && pendingOf(x) != null);
-  if (!focus && !readOnly) focus = items.find(x => pendingOf(x) != null && !x.item.optional && !x.block.optional) || items.find(x => pendingOf(x) != null);
+  if (!focus && !readOnly) {
+    const start = Math.max(0, items.findIndex(x => x.item.id === ui.anchorItemId));
+    const anchor = ui.anchorItemId ? items[start] : null;
+    if (anchor && ROUND_BLOCKS.has(anchor.block.type)) focus = nextIn(items.filter(x => x.block.id === anchor.block.id));
+    const after = items.slice(start);
+    focus = focus || nextIn(after.filter(required)) || nextIn(after) || nextIn(items.filter(required)) || nextIn(items);
+  }
   if (focus) ui.focusItemId = focus.item.id;
 
   const totalPlanned = items.reduce((a, x) => a + plannedSets(session, x.item), 0);
@@ -384,7 +411,7 @@ function itemCard({ session, x, ex, groups, prev, focused, pending, readOnly, re
   const doneN = groups.size;
   const complete = pending == null;
 
-  const head = el('button', { class: 'item-head', onclick: () => { if (readOnly) return; ui.focusItemId = item.id; rerender(true); } },
+  const head = el('button', { class: 'item-head', onclick: () => { if (readOnly) return; ui.focusItemId = item.id; ui.anchorItemId = item.id; rerender(true); } },
     el('div', {},
       el('span', { class: 'item-name' }, ex.name),
       el('span', { class: 'item-sub' }, `${doneN}/${total} series${item.optional ? ' · opcional' : ''}`)),
@@ -393,8 +420,8 @@ function itemCard({ session, x, ex, groups, prev, focused, pending, readOnly, re
   if (!focused) return el('section', { class: `card item ${complete ? 'complete' : ''}`, dataset: { item: item.id } }, head);
 
   const prevGroups = prev ? groupBySet(prev.sets) : new Map();
-  const prevLine = prev ? el('p', { class: 'prev-line' }, el('span', { class: 'tag prev' }, `Última vez · ${formatDate(prev.session.startedAt, false)}`), ' ',
-    [...prevGroups.values()].map(g => summarizeSetGroup(g, ex, fields)).join(' · ')) : el('p', { class: 'prev-line muted' }, 'Primera vez con este ejercicio.');
+  const prevLine = prev ? el('p', { class: 'prev-line' }, el('span', { class: 'tag prev' }, `Última vez · ${formatDate(prev.session.startedAt, false)}${prev.kind === 'sameContext' ? ` · ${prev.session.templateName || 'otra sesión'}` : ''}`), ' ',
+    [...prevGroups.values()].map(g => summarizeSetGroup(g, ex, fields)).join(' · ')) : el('p', { class: 'prev-line muted' }, 'Sin referencias anteriores en este contexto.');
 
   // Prioridad del relleno: esa misma serie la última vez > la última serie hecha hoy >
   // la última serie de la vez anterior > lo previsto.
@@ -425,12 +452,14 @@ function itemCard({ session, x, ex, groups, prev, focused, pending, readOnly, re
       const draft = ui.drafts.get(key);
       const holder = el('div', { class: 'current' });
       const paint = () => holder.replaceChildren(
-        el('div', { class: 'current-top' }, el('span', {}, `Serie ${n}`), el('span', { class: 'muted' }, originText(draft, n))),
+        el('div', { class: 'current-top' }, el('span', {}, ROUND_BLOCKS.has(x.block.type) ? `Ronda ${n} de ${total}` : `Serie ${n}`), el('span', { class: 'muted' }, originText(draft, n))),
         setEditor({ ex, item, draft, onChange: paint }),
         el('button', { class: 'btn confirm', id: 'btn-confirm', onclick: async () => {
           try {
             await saveSet({ session, item, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note });
             ui.drafts.delete(key);
+            ui.anchorItemId = item.id;
+            if (ROUND_BLOCKS.has(x.block.type)) ui.focusItemId = null;
             await rerender(true);
             requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
           } catch (e) { toast(e.message || String(e), 'error'); }
