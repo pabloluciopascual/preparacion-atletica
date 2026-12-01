@@ -8,16 +8,62 @@ import {
   formatTarget, formatNum, formatTime, loadConfig,
 } from './templates.js';
 import {
-  activeSession, startFromTemplate, setsOf, saveSet, unconfirmSet, previousFor, contextKey,
-  finishSession, discardSession, updateSession, addWellnessNote, plannedSets,
+  activeSession, startFromTemplate, setsOf, saveSet, unconfirmSet, previousFor,
+  finishSession, discardSession, addWellnessNote, slotModel, segmentTarget, effectiveRest,
+  isAdjusted, applyAdjust, resetAdjust, addSet, omitItem, restoreItem, substituteItem,
+  undoSubstitution, lastSubstitutionFor, startRest, restStatus, updateRest, endRest, restRange,
+  createExercise, OMIT_REASONS,
 } from './session.js';
+import { setMeta } from './db.js';
+import { EQUIPMENT, LOAD_TYPES, CATEGORIES } from './templates.js';
 
-const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), timer: null, sessionId: null };
+const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), timer: null, sessionId: null, sessionView: false, keepOn: false };
 const ROUND_BLOCKS = new Set(['emom', 'circuit', 'intervals']);
 
 export function leaveSessionView() {
-  clearInterval(ui.timer); ui.timer = null;
+  clearInterval(ui.timer); ui.timer = null; ui.sessionView = false;
+  document.body.classList.remove('has-rest');
+  applyWakeLock(false);
 }
+
+// ---------------------------------------------------------------------------
+// Sonido (solo con la app en pantalla) y pantalla encendida (opcional)
+// ---------------------------------------------------------------------------
+
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { audioCtx = null; }
+}
+function beep(kind) {
+  if (!audioCtx) return;
+  try {
+    const tones = kind === 'max' ? [[880, 0, .22], [880, .32, .22], [988, .64, .45]] : [[660, 0, .18], [880, .24, .3]];
+    const t0 = audioCtx.currentTime + 0.02;
+    for (const [f, start, dur] of tones) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + start);
+      g.gain.exponentialRampToValueAtTime(0.5, t0 + start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t0 + start); o.stop(t0 + start + dur + 0.05);
+    }
+  } catch {}
+}
+
+let wakeLock = null;
+async function applyWakeLock(on) {
+  try {
+    if (on && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (ui.sessionView && ui.keepOn) applyWakeLock(true); });
+export const wakeLockSupported = () => 'wakeLock' in navigator;
 
 // ---------------------------------------------------------------------------
 // Entrenar
@@ -171,9 +217,8 @@ function summarizeSetGroup(group, ex, fields) {
   return group.map(s => `${s.side === 'L' ? 'I' : 'D'} ${summarizeValues(s.values, ex, fields)}`).join(' · ');
 }
 
-function plannedText(item, ex) {
-  const fields = fieldsFor(item, ex);
-  const t = item.target || {};
+function plannedText(ex, { sets, target = {}, restSec = null, fields }) {
+  const t = target || {};
   const parts = [];
   const main = fields.filter(f => t[f] != null).map(f => {
     const v = formatTarget(t[f], f);
@@ -182,11 +227,15 @@ function plannedText(item, ex) {
     if (f === 'load') return `${v} ${unitLabel(f, ex)}`;
     return `${v} ${FIELD_DEFS[f].label}`;
   });
-  parts.push(`${item.sets} × ${main.join(' · ') || (fields.length ? '—' : 'hecho')}${ex.unilateral ? ' por lado' : ''}`);
+  parts.push(`${sets} × ${main.join(' · ') || (fields.length ? '—' : 'hecho')}${ex.unilateral ? ' por lado' : ''}`);
   if (t.rir != null) parts.push(`RIR ${formatTarget(t.rir)}`);
   if (t.rpe != null && !fields.includes('rpe')) parts.push(`RPE ${formatTarget(t.rpe)}`);
-  if (item.restSec != null) parts.push(`descanso ${Array.isArray(item.restSec) ? `${formatTime(item.restSec[0])}–${formatTime(item.restSec[1])}` : formatTime(item.restSec)}`);
+  if (restSec != null) parts.push(`descanso ${restText(restSec)}`);
   return parts.join(' · ');
+}
+
+function restText(r) {
+  return Array.isArray(r) ? `${formatTime(r[0])}–${formatTime(r[1])}` : formatTime(r);
 }
 
 function blockText(b) {
@@ -205,26 +254,22 @@ function groupBySet(sets) {
   return m;
 }
 
-// Valores con los que se rellena una serie: lo hecho la última vez en esa serie;
-// si no hay, lo previsto; si no hay, vacío.
-function prefill(item, ex, n, prev) {
-  const fields = fieldsFor(item, ex);
+// Valores con los que se rellena una serie a partir de la última vez y lo previsto.
+// Lo previsto manda en lo que el plan fija (reps, tiempo, distancia…): se conserva
+// lo de la última vez solo si está dentro de lo previsto. La carga no se prescribe:
+// sale de la última vez (o de lo indicado si no hay historial).
+function prefill(fields, target, n, prev) {
   const prevGroups = prev ? groupBySet(prev.sets) : new Map();
   const prevNums = [...prevGroups.keys()].sort((a, b) => a - b);
   const g = prevGroups.get(n) || (prevNums.length ? prevGroups.get(prevNums[prevNums.length - 1]) : null);
-  const fromTarget = () => Object.fromEntries(fields.map(f => {
-    const t = item.target?.[f];
-    return [f, t == null ? null : Array.isArray(t) ? t[0] : t];
-  }));
-  // Lo previsto manda en lo que el plan fija (reps, tiempo, distancia…): se conserva
-  // lo de la última vez solo si está dentro de lo previsto. La carga no se prescribe:
-  // siempre sale de la última vez (o de lo indicado en la plantilla si no hay historial).
+  const first = t => t == null ? null : Array.isArray(t) ? t[0] : t;
+  const fromTarget = () => Object.fromEntries(fields.map(f => [f, first(target?.[f])]));
   const pick = v => Object.fromEntries(fields.map(f => {
     const pv = v?.[f] ?? null;
-    const t = item.target?.[f];
-    if (f === 'load' || t == null) return [f, pv ?? (t == null ? null : Array.isArray(t) ? t[0] : t)];
+    const t = target?.[f];
+    if (f === 'load' || t == null) return [f, pv ?? first(t)];
     const inside = pv != null && (Array.isArray(t) ? pv >= t[0] && pv <= t[1] : pv === t);
-    return [f, inside ? pv : Array.isArray(t) ? t[0] : t];
+    return [f, inside ? pv : first(t)];
   }));
   if (g && g.some(s => s.side === 'L' || s.side === 'R')) {
     const L = g.find(s => s.side === 'L'), R = g.find(s => s.side === 'R');
@@ -337,110 +382,226 @@ function draftFromSaved(group, ex, item) {
   return { split, sides, rir: group[0].rir ?? null, note: group[0].note ?? null, more: group[0].rir != null || !!group[0].note };
 }
 
+// ---------------------------------------------------------------------------
+// Pantalla de sesión
+// ---------------------------------------------------------------------------
+
+const ROUND_TYPES = ROUND_BLOCKS;
+const exFallback = (id, fields = ['reps']) => ({ id, name: id, fields, optionalFields: [], loadType: null, unilateral: false });
+
+function segInfo(m, item, exercises) {
+  const seg = m.active;
+  const ex = exercises.get(seg.exerciseId) || exFallback(seg.exerciseId, item.fields || ['reps']);
+  const fields = seg.isSub ? (ex.fields || []) : (item.fields || ex.fields || []);
+  return { seg, ex, fields };
+}
+
+function clearDrafts(prefix) {
+  for (const k of [...ui.drafts.keys()]) if (k.startsWith(prefix)) ui.drafts.delete(k);
+}
+
 export async function renderSesion(id, rerender) {
   const session = await get('sessions', id);
   if (!session) return el('section', { class: 'card' }, el('h2', {}, 'Sesión no encontrada'), el('a', { class: 'btn', href: '#/entrenar' }, 'Volver'));
   if (ui.sessionId !== id) { ui.sessionId = id; ui.focusItemId = null; ui.anchorItemId = null; ui.drafts.clear(); }
+  const readOnly = session.status !== 'in_progress';
+  const settings = { autoRest: await getMeta('autoRest', true), keepOn: await getMeta('keepScreenOn', false) };
+  leaveSessionView();
+  ui.sessionView = !readOnly; ui.keepOn = settings.keepOn;
+  if (!readOnly && settings.keepOn) applyWakeLock(true);
+
   const exercises = new Map((await getAll('exercises')).map(e => [e.id, e]));
   const sets = await setsOf(id);
   const items = (session.plan?.blocks || []).flatMap(b => b.items.map(it => ({ block: b, item: it })));
-    const prevs = new Map(await Promise.all(items.map(async x => {
-    const ex = exercises.get(x.item.exerciseId);
-    return [x.item.id, await previousFor(x.item.exerciseId, id, {
-      templateId: session.templateId, itemId: x.item.id,
-      context: contextKey(x.block, x.item, ex), exerciseFields: ex?.fields || [] })];
+  const models = new Map(items.map(x => [x.item.id, slotModel(session, x.item, sets)]));
+  const infos = new Map(items.map(x => [x.item.id, segInfo(models.get(x.item.id), x.item, exercises)]));
+  const prevs = new Map(await Promise.all(items.map(async x => {
+    const { seg, ex, fields } = infos.get(x.item.id);
+    return [x.item.id, await previousFor(seg.exerciseId, id, {
+      templateId: session.templateId, itemId: seg.segId,
+      context: `${x.block.type || 'sets'}|${fields.join(',')}`, exerciseFields: ex.fields || [] })];
   })));
-  const byItem = new Map(items.map(x => [x.item.id, groupBySet(sets.filter(s => s.itemId === x.item.id))]));
-  const pendingOf = x => { const g = byItem.get(x.item.id); for (let n = 1; n <= plannedSets(session, x.item); n++) if (!g.has(n)) return n; return null; };
+  const lastSubs = new Map(readOnly ? [] : await Promise.all(items.map(async x => [x.item.id, models.get(x.item.id).sub ? null : await lastSubstitutionFor(session, x.item)])));
+  const pendingOf = x => models.get(x.item.id).active.pending;
 
-  const readOnly = session.status !== 'in_progress';
-  // En EMOM, circuitos e intervalos se avanza por rondas: estación 1, 2, 3… de la
-  // ronda 1, después la ronda 2. En bloques de series, ejercicio a ejercicio.
+  // Orden: por rondas en EMOM/circuitos/intervalos; ejercicio a ejercicio en series;
+  // siempre hacia delante desde el último ejercicio tocado o confirmado.
   const nextIn = (cands) => {
     const pend = cands.filter(x => pendingOf(x) != null);
     if (!pend.length) return null;
-    if (ROUND_BLOCKS.has(pend[0].block.type)) {
+    if (ROUND_TYPES.has(pend[0].block.type)) {
       const sameBlock = pend.filter(x => x.block.id === pend[0].block.id);
       const minRound = Math.min(...sameBlock.map(pendingOf));
       return sameBlock.find(x => pendingOf(x) === minRound);
     }
     return pend[0];
   };
-  // Se sigue desde el último ejercicio tocado o confirmado (ui.anchorItemId), sin volver
-  // atrás a lo que se haya saltado; solo si no queda nada por delante se vuelve al principio.
   const required = x => !x.item.optional && !x.block.optional;
-  let focus = items.find(x => x.item.id === ui.focusItemId && pendingOf(x) != null);
+  // Al reabrir la app, se sigue desde el último ejercicio registrado.
+  if (!ui.anchorItemId && sets.length) {
+    const last = sets.reduce((a, b) => ((a.completedAt || '') > (b.completedAt || '') ? a : b));
+    ui.anchorItemId = last.itemId.split('>')[0];
+  }
+  let focus = items.find(x => x.item.id === ui.focusItemId);
   if (!focus && !readOnly) {
     const start = Math.max(0, items.findIndex(x => x.item.id === ui.anchorItemId));
     const anchor = ui.anchorItemId ? items[start] : null;
-    if (anchor && ROUND_BLOCKS.has(anchor.block.type)) focus = nextIn(items.filter(x => x.block.id === anchor.block.id));
+    if (anchor && ROUND_TYPES.has(anchor.block.type)) focus = nextIn(items.filter(x => x.block.id === anchor.block.id));
     const after = items.slice(start);
     focus = focus || nextIn(after.filter(required)) || nextIn(after) || nextIn(items.filter(required)) || nextIn(items);
   }
   if (focus) ui.focusItemId = focus.item.id;
 
-  const totalPlanned = items.reduce((a, x) => a + plannedSets(session, x.item), 0);
-  const done = items.reduce((a, x) => a + byItem.get(x.item.id).size, 0);
+  const totalPlanned = [...models.values()].reduce((a, m) => a + m.plannedTotal, 0);
+  const done = [...models.values()].reduce((a, m) => a + m.doneTotal, 0);
 
   const sinceEl = el('span', { class: 'since', id: 'since' });
   const updateSince = () => {
-    if (!session.lastSetAt) { sinceEl.textContent = 'Sin series aún'; return; }
-    const s = Math.max(0, Math.floor((Date.now() - new Date(session.lastSetAt).getTime()) / 1000));
-    sinceEl.textContent = `Última serie hace ${formatTime(s).replace(' s', ' s')}`;
+    const last = session.lastSetAt;
+    if (!last) { sinceEl.textContent = 'Sin series aún'; return; }
+    const s = Math.max(0, Math.floor((Date.now() - new Date(last).getTime()) / 1000));
+    sinceEl.textContent = `Última serie hace ${formatTime(s)}`;
   };
   updateSince();
-  leaveSessionView();
-  if (!readOnly) ui.timer = setInterval(updateSince, 1000);
 
   const header = el('div', { class: 'session-bar' },
     el('div', { class: 'session-bar-main' },
       el('strong', {}, session.templateName || 'Sesión libre'),
-      el('span', { class: 'muted' }, `${done}/${totalPlanned} series`), readOnly ? null : sinceEl),
+      el('span', { class: 'muted' }, `${done}/${totalPlanned} series`), readOnly ? null : sinceEl,
+      readOnly ? null : el('button', { class: 'link-btn tiny', id: 'btn-autorest', onclick: async () => {
+        await setMeta('autoRest', !settings.autoRest); toast(settings.autoRest ? 'Descanso automático desactivado' : 'Descanso automático activado'); rerender(true);
+      } }, `Descanso automático: ${settings.autoRest ? 'sí' : 'no'}`)),
     readOnly ? el('span', { class: 'pill ok' }, session.status === 'complete' ? 'Terminada' : 'Descartada')
-      : el('button', { class: 'btn small', id: 'btn-finish', onclick: () => finishFlow(session, done, totalPlanned) }, 'Terminar'));
+      : el('button', { class: 'btn small', id: 'btn-finish', onclick: () => finishFlow(session.id, done, totalPlanned) }, 'Terminar'));
 
+  const ctx = { session, exercises, models, infos, prevs, lastSubs, readOnly, rerender, settings };
   const cards = [];
   for (const b of session.plan?.blocks || []) {
     cards.push(el('div', { class: 'block-head' },
       el('h2', {}, b.name), el('span', { class: 'badge' }, blockText(b)), b.optional ? el('span', { class: 'badge opt' }, 'Opcional') : null,
       b.notes ? el('p', { class: 'muted block-notes' }, b.notes) : null));
-    for (const it of b.items) {
-      const ex = exercises.get(it.exerciseId) || { id: it.exerciseId, name: it.exerciseId, fields: it.fields || ['reps'] };
-      const x = { block: b, item: it };
-      cards.push(itemCard({ session, x, ex, groups: byItem.get(it.id), prev: prevs.get(it.id), focused: focus && focus.item.id === it.id, pending: pendingOf(x), readOnly, rerender }));
-    }
+    for (const it of b.items) cards.push(slotCard({ ...ctx, x: { block: b, item: it }, focused: focus && focus.item.id === it.id }));
   }
-  return el('div', { class: 'session' }, header, el('div', { class: 'stack' }, cards));
+
+  const restEl = readOnly ? null : restPanel(session, rerender);
+  document.body.classList.toggle('has-rest', !!restEl);
+  if (!readOnly) ui.timer = setInterval(() => { updateSince(); restEl?._tick?.(); }, 500);
+  return el('div', { class: 'session' }, header, el('div', { class: 'stack' }, cards), restEl);
 }
 
-function itemCard({ session, x, ex, groups, prev, focused, pending, readOnly, rerender }) {
-  const { item } = x;
-  const fields = fieldsFor(item, ex);
-  const total = plannedSets(session, item);
-  const doneN = groups.size;
-  const complete = pending == null;
+// --- Cronómetro de descanso -------------------------------------------------------
 
+function restPanel(session, rerender) {
+  if (!session.rest) return null;
+  let rest = session.rest;
+  const timeEl = el('div', { class: 'rest-time' });
+  const subEl = el('div', { class: 'rest-sub' });
+  const pauseBtn = el('button', { class: 'rest-btn', id: 'rest-pause' });
+  const plannedTxt = rest.max != null ? `${formatTime(rest.min)}–${formatTime(rest.max)}` : formatTime(rest.min);
+  const act = (fn) => async () => {
+    const s = await updateRest(session.id, fn);
+    rest = s.rest || rest; session.rest = s.rest; paint();
+  };
+  // Si al abrir ya se había superado el mínimo o el máximo, no se repite la señal.
+  const st0 = restStatus(rest);
+  if (st0.remaining <= 0 && !rest.signaledMin) { rest.signaledMin = true; updateRest(session.id, r => { r.signaledMin = true; }); }
+  if (st0.toMax != null && st0.toMax <= 0 && !rest.signaledMax) { rest.signaledMax = true; updateRest(session.id, r => { r.signaledMax = true; }); }
+
+  const paint = () => {
+    const st = restStatus(rest);
+    if (st.remaining > 0) { timeEl.textContent = formatClock(st.remaining); timeEl.classList.remove('over'); }
+    else { timeEl.textContent = '+' + formatClock(-st.remaining); timeEl.classList.add('over'); }
+    let sub;
+    if (st.paused) sub = 'Cuenta atrás en pausa';
+    else if (st.remaining > 0) sub = rest.max != null ? `Mínimo en ${formatClock(st.remaining)}` : 'Descansando';
+    else if (st.toMax != null && st.toMax > 0) sub = `Mínimo alcanzado · máximo en ${formatClock(st.toMax)}`;
+    else if (st.toMax != null) sub = 'Máximo alcanzado';
+    else sub = 'Descanso previsto cumplido';
+    subEl.textContent = `${sub} · real ${formatClock(st.real)}`;
+    pauseBtn.textContent = st.paused ? 'Reanudar' : 'Pausa';
+    if (!st.paused && st.remaining <= 0 && !rest.signaledMin) { rest.signaledMin = true; beep('min'); updateRest(session.id, r => { r.signaledMin = true; }); }
+    if (!st.paused && st.toMax != null && st.toMax <= 0 && !rest.signaledMax) { rest.signaledMax = true; beep('max'); updateRest(session.id, r => { r.signaledMax = true; }); }
+  };
+  pauseBtn.addEventListener('click', act((r, now) => {
+    if (r.pausedAt != null) { r.pausedMs += now - r.pausedAt; r.pausedAt = null; } else r.pausedAt = now;
+  }));
+  const panel = el('div', { class: 'rest-panel', id: 'rest-panel' },
+    el('div', { class: 'rest-top' }, el('span', {}, 'Descanso'), el('span', { class: 'muted' }, `previsto ${plannedTxt}`)),
+    timeEl, subEl,
+    el('div', { class: 'rest-btns' },
+      el('button', { class: 'rest-btn', id: 'rest-minus', onclick: act(r => { r.offsetSec -= 30; }) }, '−30 s'),
+      pauseBtn,
+      el('button', { class: 'rest-btn', id: 'rest-restart', onclick: act((r, now) => { r.cdStart = now; r.pausedMs = 0; r.pausedAt = null; r.offsetSec = 0; r.signaledMin = false; r.signaledMax = false; }) }, 'Reiniciar'),
+      el('button', { class: 'rest-btn', id: 'rest-plus', onclick: act(r => { r.offsetSec += 30; }) }, '+30 s')),
+    el('button', { class: 'btn primary rest-end', id: 'rest-end', onclick: async () => {
+      const sec = await endRest(session.id, { exact: true });
+      toast(`Descanso: ${formatClock(sec)}`); rerender(true);
+    } }, 'Terminar descanso'));
+  panel._tick = paint;
+  paint();
+  return panel;
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// --- Tarjeta de un hueco ------------------------------------------------------------
+
+function slotCard(ctx) {
+  const { session, exercises, models, infos, prevs, lastSubs, readOnly, rerender, x, focused } = ctx;
+  const { item, block } = x;
+  const m = models.get(item.id);
+  const { seg, ex, fields } = infos.get(item.id);
+  const origEx = exercises.get(item.exerciseId) || exFallback(item.exerciseId, item.fields || ['reps']);
+  const prev = prevs.get(item.id);
+  const isRound = ROUND_TYPES.has(block.type);
+  const complete = !m.omitted && seg.pending == null && m.doneTotal >= m.plannedTotal;
+
+  const subLine = [`${m.doneTotal}/${m.plannedTotal} series`];
+  if (item.optional) subLine.push('opcional');
+  if (m.sub) subLine.push(`sustituye a ${origEx.name}`);
+  if (m.omitted) subLine.push(`omitido · ${OMIT_REASONS[m.omit.reason] || ''}`.trim());
   const head = el('button', { class: 'item-head', onclick: () => { if (readOnly) return; ui.focusItemId = item.id; ui.anchorItemId = item.id; rerender(true); } },
-    el('div', {},
-      el('span', { class: 'item-name' }, ex.name),
-      el('span', { class: 'item-sub' }, `${doneN}/${total} series${item.optional ? ' · opcional' : ''}`)),
-    complete ? el('span', { class: 'done-mark', 'aria-label': 'Completado' }, '✓') : null);
+    el('div', {}, el('span', { class: 'item-name' }, ex.name), el('span', { class: 'item-sub' }, subLine.join(' · '))),
+    m.omitted ? el('span', { class: 'tag warnt' }, 'Omitido') : complete ? el('span', { class: 'done-mark', 'aria-label': 'Completado' }, '✓') : null);
 
-  if (!focused) return el('section', { class: `card item ${complete ? 'complete' : ''}`, dataset: { item: item.id } }, head);
+  const classes = `card item ${complete ? 'complete' : ''} ${m.omitted ? 'omitted' : ''}`;
+  if (!focused) return el('section', { class: classes, dataset: { item: item.id } }, head);
+
+  const effRest = effectiveRest(session, item);
+  const planText = plannedText(origEx, { sets: item.sets, target: item.target, restSec: item.restSec ?? null, fields: item.fields || origEx.fields || [] });
+  const firstPending = seg.pending || 1;
+  const adj = segmentTarget(session, item, seg, fields, firstPending);
+  const adjusted = isAdjusted(session, item) || !!m.sub;
+  const adjText = adjusted ? plannedText(ex, { sets: m.sub ? seg.planned : m.T, target: adj.target, restSec: effRest, fields }) : null;
 
   const prevGroups = prev ? groupBySet(prev.sets) : new Map();
-  const prevLine = prev ? el('p', { class: 'prev-line' }, el('span', { class: 'tag prev' }, `Última vez · ${formatDate(prev.session.startedAt, false)}${prev.kind === 'sameContext' ? ` · ${prev.session.templateName || 'otra sesión'}` : ''}`), ' ',
-    [...prevGroups.values()].map(g => summarizeSetGroup(g, ex, fields)).join(' · ')) : el('p', { class: 'prev-line muted' }, 'Sin referencias anteriores en este contexto.');
+  const prevLine = prev
+    ? el('p', { class: 'prev-line' }, el('span', { class: 'tag prev' }, `Última vez · ${formatDate(prev.session.startedAt, false)}${prev.kind === 'sameContext' ? ` · ${prev.session.templateName || 'otra sesión'}` : ''}`), ' ',
+        [...prevGroups.values()].map(g => summarizeSetGroup(g, ex, fields)).join(' · '))
+    : el('p', { class: 'prev-line muted' }, 'Sin referencias anteriores en este contexto.');
 
-  // Prioridad del relleno: esa misma serie la última vez > la última serie hecha hoy >
-  // la última serie de la vez anterior > lo previsto.
+  const doneToday = seg.done;
   const initialDraft = (n) => {
-    if (prevGroups.get(n)) return { ...prefill(item, ex, n, prev), origin: 'prev' };
-    const doneNums = [...groups.keys()].filter(k => k < n).sort((a, b) => a - b);
-    if (doneNums.length) { const d = draftFromSaved(groups.get(doneNums[doneNums.length - 1]), ex, item); return { split: d.split, sides: d.sides, origin: 'same', from: doneNums[doneNums.length - 1] }; }
-    return { ...prefill(item, ex, n, prev), origin: prev ? 'prevLast' : 'plan' };
+    const { target, forced } = segmentTarget(session, item, seg, fields, n);
+    let d;
+    if (prevGroups.get(n)) d = { ...prefill(fields, target, n, prev), origin: 'prev' };
+    else {
+      const doneNums = [...doneToday.keys()].filter(k => k < n).sort((a, b) => a - b);
+      if (doneNums.length) { const ds = draftFromSaved(doneToday.get(doneNums[doneNums.length - 1]), ex, { fields }); d = { split: ds.split, sides: ds.sides, origin: 'same', from: doneNums[doneNums.length - 1] }; }
+      else d = { ...prefill(fields, target, n, prev), origin: prev ? 'prevLast' : 'plan' };
+    }
+    const fk = Object.keys(forced).filter(f => fields.includes(f));
+    if (fk.length) {
+      for (const side of Object.values(d.sides)) for (const f of fk) side[f] = Array.isArray(forced[f]) ? forced[f][0] : forced[f];
+      d.origin = 'adjusted';
+    }
+    return d;
   };
   const originText = (d, n) => {
+    if (d.origin === 'adjusted') return 'Valores ajustados hoy';
     if (d.origin === 'prev') return `Última vez: ${summarizeSetGroup(prevGroups.get(n), ex, fields)}`;
     if (d.origin === 'same') return `Igual que la serie ${d.from}`;
     if (d.origin === 'prevLast') return 'Según la última vez';
@@ -449,73 +610,348 @@ function itemCard({ session, x, ex, groups, prev, focused, pending, readOnly, re
   };
 
   const rows = [];
-  for (let n = 1; n <= total; n++) {
-    const g = groups.get(n);
-    if (g) {
-      rows.push(el('button', { class: 'set-row done', dataset: { set: n }, onclick: () => !readOnly && editSavedSet(session, item, ex, n, g, rerender) },
-        el('span', { class: 'set-n' }, n), el('span', { class: 'set-val' }, summarizeSetGroup(g, ex, fields)),
-        el('span', { class: 'tag ok' }, '✓ hecha')));
-    } else if (n === pending && !readOnly) {
-      const key = `${item.id}#${n}`;
-      if (!ui.drafts.has(key)) ui.drafts.set(key, { ...initialDraft(n), rir: null, note: null, more: false });
-      const draft = ui.drafts.get(key);
-      const holder = el('div', { class: 'current' });
-      const paint = () => holder.replaceChildren(
-        el('div', { class: 'current-top' }, el('span', {}, ROUND_BLOCKS.has(x.block.type) ? `Ronda ${n} de ${total}` : `Serie ${n}`), el('span', { class: 'muted' }, originText(draft, n))),
-        setEditor({ ex, item, draft, onChange: paint }),
-        el('button', { class: 'btn confirm', id: 'btn-confirm', onclick: async () => {
-          try {
-            await saveSet({ session, item, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note });
-            ui.drafts.delete(key);
-            ui.anchorItemId = item.id;
-            if (ROUND_BLOCKS.has(x.block.type)) ui.focusItemId = null;
-            await rerender(true);
-            requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
-          } catch (e) { toast(e.message || String(e), 'error'); }
-        } }, fields.length ? '✓ Confirmar serie' : '✓ Marcar como hecho'));
-      paint();
-      rows.push(holder);
-    } else {
-      const d = ui.drafts.get(`${item.id}#${n}`) || initialDraft(n);
-      const vals = d.split ? `I ${summarizeValues(d.sides.L, ex, fields)} · D ${summarizeValues(d.sides.R, ex, fields)}` : summarizeValues(d.sides.both, ex, fields);
-      rows.push(el('div', { class: 'set-row pending' }, el('span', { class: 'set-n' }, n), el('span', { class: 'set-val' }, vals), el('span', { class: 'tag' }, 'prevista')));
+  for (const sg of m.segs) {
+    const sgEx = exercises.get(sg.exerciseId) || exFallback(sg.exerciseId);
+    const sgFields = sg.isSub ? (sgEx.fields || []) : (item.fields || sgEx.fields || []);
+    if (m.segs.length > 1) rows.push(el('p', { class: 'seg-label' }, sg.isSub ? `Con ${sgEx.name}` : `Con ${sgEx.name} (original)`));
+    for (let n = 1; n <= sg.planned; n++) {
+      const g = sg.done.get(n);
+      const label = isRound ? `R${n}` : n;
+      if (g) {
+        const rest = g[0].restAfterSec != null ? `descanso ${g[0].restExact ? '' : '≈ '}${formatClock(g[0].restAfterSec)}` : '';
+        rows.push(el('button', { class: 'set-row done', dataset: { set: n, seg: sg.segId }, onclick: () => !readOnly && editSavedSet(session, sg.segId, sgEx, sgFields, n, g, rerender) },
+          el('span', { class: 'set-n' }, label), el('span', { class: 'set-val' }, summarizeSetGroup(g, sgEx, sgFields), el('small', { class: 'rest-note' }, rest)),
+          el('span', { class: 'tag ok' }, '✓ hecha')));
+        continue;
+      }
+      if (!sg.active) continue;
+      if (m.omitted) continue;
+      if (n === sg.pending && !readOnly) {
+        const key = `${sg.segId}#${n}`;
+        if (!ui.drafts.has(key)) ui.drafts.set(key, { ...initialDraft(n), rir: null, note: null, more: false });
+        const draft = ui.drafts.get(key);
+        const holder = el('div', { class: 'current' });
+        const paint = () => holder.replaceChildren(
+          el('div', { class: 'current-top' }, el('span', {}, isRound ? `Ronda ${n} de ${sg.planned}` : `Serie ${n}`), el('span', { class: 'muted' }, originText(draft, n))),
+          setEditor({ ex, item: { fields }, draft, onChange: paint }),
+          el('button', { class: 'btn confirm', id: 'btn-confirm', onclick: async () => {
+            try {
+              unlockAudio();
+              const fresh = await get('sessions', session.id);
+              if (fresh.rest) await endRest(session.id, { exact: false });
+              await saveSet({ session, segId: sg.segId, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note, restPlannedSec: effRest });
+              ui.drafts.delete(key);
+              ui.anchorItemId = item.id;
+              // Avanza solo tras la última serie (o tras cada ronda en EMOM/circuitos).
+              if (isRound || n >= sg.planned) ui.focusItemId = null;
+              if (ctx.settings.autoRest && (block.type || 'sets') === 'sets' && restRange(effRest)) await startRest(session.id, { segId: sg.segId, setNumber: n, restSec: effRest });
+              await rerender(true);
+              requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+            } catch (e) { toast(e.message || String(e), 'error'); }
+          } }, fields.length ? '✓ Confirmar serie' : '✓ Marcar como hecho'));
+        paint();
+        rows.push(holder);
+      } else {
+        const d = ui.drafts.get(`${sg.segId}#${n}`) || initialDraft(n);
+        const vals = d.split ? `I ${summarizeValues(d.sides.L, ex, fields)} · D ${summarizeValues(d.sides.R, ex, fields)}` : summarizeValues(d.sides.both, ex, fields);
+        rows.push(el('div', { class: 'set-row pending' }, el('span', { class: 'set-n' }, label), el('span', { class: 'set-val' }, vals), el('span', { class: 'tag' }, 'prevista')));
+      }
     }
   }
+  if (m.omitted && !readOnly) {
+    rows.push(el('div', { class: 'omit-row' },
+      el('div', {}, el('strong', {}, m.active.omittedCount ? (m.active.omittedCount === 1 ? '1 serie omitida' : `${m.active.omittedCount} series omitidas`) : 'Ejercicio omitido'),
+        el('span', { class: 'muted' }, ` · ${OMIT_REASONS[m.omit.reason] || ''}${m.omit.note ? ` · ${m.omit.note}` : ''}`)),
+      el('button', { class: 'btn small', id: 'btn-restore', onclick: async () => { await restoreItem(session.id, item); toast('Ejercicio recuperado'); rerender(true); } }, 'Recuperar')));
+  }
 
-  return el('section', { class: 'card item focused', dataset: { item: item.id } },
+  const lastSub = lastSubs.get(item.id);
+  return el('section', { class: `${classes} focused`, dataset: { item: item.id } },
     head,
-    el('p', { class: 'planned' }, el('span', { class: 'tag plan' }, 'Previsto hoy'), ' ', plannedText(item, ex)),
+    m.sub ? el('div', { class: 'sub-line' },
+      el('span', {}, el('span', { class: 'tag adj' }, 'Sustitución'), ` En lugar de ${origEx.name} · ${OMIT_REASONS[m.sub.reason] || ''}${m.sub.note ? ` · ${m.sub.note}` : ''}`),
+      readOnly ? null : el('button', { class: 'link-btn', id: 'btn-undo-sub', onclick: () => undoSubFlow(session, item, ex, origEx, rerender) }, 'Deshacer')) : null,
+    el('p', { class: 'planned' }, el('span', { class: 'tag plan' }, 'Previsto hoy'), ' ', m.sub ? `${origEx.name}: ` : '', planText),
+    adjText ? el('p', { class: 'planned' }, el('span', { class: 'tag adj' }, 'Ajustado'), ' ', adjText) : null,
     prevLine,
-    item.notes ? el('p', { class: 'muted item-notes' }, item.notes) : null,
+    lastSub && !readOnly && seg.pending != null ? el('div', { class: 'reuse' },
+      el('span', {}, `La última vez lo sustituiste por ${exercises.get(lastSub.exerciseId)?.name || lastSub.exerciseId}`),
+      el('button', { class: 'btn small', id: 'btn-reuse', onclick: () => {
+        const subEx = exercises.get(lastSub.exerciseId);
+        if (!subEx) { toast('Ese ejercicio ya no está en la biblioteca', 'error'); return; }
+        reviewSubstitution(ctx, x, subEx, { reason: lastSub.reason, note: lastSub.note });
+      } }, 'Usar de nuevo')) : null,
+    item.notes && !m.sub ? el('p', { class: 'muted item-notes' }, item.notes) : null,
     el('div', { class: 'sets' }, rows),
-    readOnly ? null : el('button', { class: 'link-btn add-set', onclick: async () => {
-      const extra = { ...(session.extraSets || {}) }; extra[item.id] = (extra[item.id] || 0) + 1;
-      await updateSession(session, { extraSets: extra }); await rerender(true);
-    } }, '+ Añadir serie'));
+    readOnly ? null : el('div', { class: 'card-actions' },
+      el('button', { class: 'btn small', id: 'btn-adjust', onclick: () => adjustSheet(ctx, x, initialDraft) }, 'Ajustar'),
+      m.omitted ? null : el('button', { class: 'link-btn add-set', onclick: async () => { await addSet(session.id, item); rerender(true); } }, '+ Añadir serie')));
 }
 
-async function editSavedSet(session, item, ex, n, group, rerender) {
-  const draft = draftFromSaved(group, ex, item);
+async function editSavedSet(session, segId, ex, fields, n, group, rerender) {
+  const draft = draftFromSaved(group, ex, { fields });
   const holder = el('div', {});
-  const paint = () => holder.replaceChildren(setEditor({ ex, item, draft, onChange: paint, compact: true }));
+  const paint = () => holder.replaceChildren(setEditor({ ex, item: { fields }, draft, onChange: paint, compact: true }));
   paint();
   const r = await sheet({ title: `${ex.name} · serie ${n}`, content: holder, actions: [
     { label: 'Cancelar', kind: 'ghost', value: null },
     { label: 'Desconfirmar serie', kind: 'danger-outline', value: 'undo', id: 'btn-unconfirm' },
     { label: 'Guardar cambios', kind: 'primary', value: 'save', id: 'btn-save-set' }] });
   if (r === 'save') {
-    await saveSet({ session, item, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note });
+    await saveSet({ session, segId, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note });
     toast('Serie corregida');
   } else if (r === 'undo') {
-    await unconfirmSet(session, item, n);
-    ui.focusItemId = item.id;
-    ui.drafts.set(`${item.id}#${n}`, { ...draft, more: false });
+    await unconfirmSet(session, segId, n);
+    ui.drafts.set(`${segId}#${n}`, { ...draft, more: false });
     toast('Serie desconfirmada');
   } else return;
   await rerender(true);
 }
 
-async function finishFlow(session, done, total) {
+// --- Ajustar ------------------------------------------------------------------------
+
+function miniStepper(label, getV, setV, fmt, step, min, max, id) {
+  const val = el('button', { class: 'step-val', id: id ? `${id}-val` : undefined }, el('span', { class: 'num' }), el('span', { class: 'unit' }, label));
+  const paint = () => { const v = getV(); val.firstChild.textContent = fmt(v); val.classList.toggle('empty', v == null); };
+  const row = el('div', { class: 'stepper-row' },
+    el('button', { class: 'step-btn', id: id ? `${id}-minus` : undefined, onclick: (e) => { e.preventDefault(); setV(step(getV(), -1)); paint(); } }, '−'),
+    val,
+    el('button', { class: 'step-btn', id: id ? `${id}-plus` : undefined, onclick: (e) => { e.preventDefault(); setV(step(getV(), 1)); paint(); } }, '+'));
+  paint();
+  return row;
+}
+
+async function adjustSheet(ctx, x, draftFor) {
+  const { session, models, infos, rerender } = ctx;
+  const { item } = x;
+  const m = models.get(item.id);
+  const { seg, ex, fields } = infos.get(item.id);
+  const doneOthers = m.doneTotal - seg.done.size;
+  const st = { sets: m.T, scope: 'all', values: {}, touched: new Set(), rest: effectiveRest(session, item) };
+  const restR = () => st.rest == null ? { min: null, max: null } : Array.isArray(st.rest) ? { min: st.rest[0], max: st.rest[1] } : { min: st.rest, max: null };
+  const setRest = (min, max) => { st.rest = min == null ? null : (max != null && max > min ? [min, max] : min); st.restTouched = true; };
+  const pendingNums = () => { const p = Math.max(seg.done.size, st.sets - doneOthers); const out = []; for (let n = 1; n <= p; n++) if (!seg.done.has(n)) out.push(n); return out; };
+  const loadValues = () => {
+    // Se muestran los valores que realmente se usarían (los de la serie preparada).
+    const n = st.scope === 'all' ? (pendingNums()[0] || 1) : st.scope;
+    const d = ui.drafts.get(`${seg.segId}#${n}`) || draftFor?.(n);
+    const side = d ? (d.sides.both || d.sides.L || {}) : {};
+    const { target } = segmentTarget(session, item, seg, fields, n);
+    st.values = {};
+    for (const f of fields) {
+      const t = side[f] ?? target[f];
+      st.values[f] = t == null ? null : Array.isArray(t) ? t[0] : t;
+    }
+    st.touched = new Set();
+  };
+  loadValues();
+
+  const holder = el('div', { class: 'adjust' });
+  const paint = () => {
+    const pend = pendingNums();
+    if (st.scope !== 'all' && !pend.includes(st.scope)) { st.scope = 'all'; loadValues(); }
+    const rr = restR();
+    holder.replaceChildren(
+      el('p', { class: 'field-label' }, m.doneTotal ? `Series (${m.doneTotal === 1 ? 'la ya hecha se conserva' : `las ${m.doneTotal} ya hechas se conservan`})` : 'Series'),
+      miniStepper('series', () => st.sets, v => { st.sets = v; }, v => String(v), (v, d) => Math.min(50, Math.max(Math.max(1, m.doneTotal), v + d)), 1, 50, 'adj-sets'),
+      fields.length ? el('p', { class: 'field-label' }, 'Aplicar a') : null,
+      fields.length ? el('div', { class: 'chips wrap' },
+        el('button', { class: `chip ${st.scope === 'all' ? 'on' : ''}`, id: 'scope-all', onclick: (e) => { e.preventDefault(); st.scope = 'all'; loadValues(); paint(); } }, 'Todas las pendientes'),
+        pend.map(n => el('button', { class: `chip ${st.scope === n ? 'on' : ''}`, dataset: { scope: n }, onclick: (e) => { e.preventDefault(); st.scope = n; loadValues(); paint(); } }, `Serie ${n}`))) : null,
+      fields.length ? el('div', { class: 'steppers' }, fields.map(f => {
+        const row = miniStepper(unitLabel(f, ex), () => st.values[f], v => { st.values[f] = v; st.touched.add(f); },
+          v => fmtValue(f, v, ex), (v, d) => stepValue(f, v, d, ex), 0, 0, `adj-${f}`);
+        row.querySelector('.step-val').addEventListener('click', async (e) => {
+          e.preventDefault();
+          const r = await askNumber(f, st.values[f], ex);
+          if (r !== undefined) { st.values[f] = r; st.touched.add(f); paint(); }
+        });
+        return row;
+      })) : null,
+      el('p', { class: 'field-label' }, 'Descanso (mínimo y máximo)'),
+      miniStepper('mín', () => rr.min, v => setRest(v, restR().max), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? 60 : null) : (v + d * 15 <= 0 ? null : v + d * 15), 0, 0, 'adj-rest-min'),
+      miniStepper('máx', () => rr.max, v => setRest(restR().min ?? v, v), v => v == null ? '—' : formatClock(v), (v, d) => v == null ? (d > 0 ? Math.max(60, (restR().min || 0) + 30) : null) : (v + d * 15 <= (restR().min || 0) ? null : v + d * 15), 0, 0, 'adj-rest-max'),
+      el('p', { class: 'muted small-text' }, 'Los cambios solo afectan a esta sesión. La rutina no se modifica.'));
+  };
+  paint();
+
+  const adjusted = isAdjusted(session, item);
+  const r = await sheet({ title: `Ajustar · ${ex.name}`, content: holder, actions: [
+    { label: 'Cancelar', kind: 'ghost', value: null },
+    adjusted ? { label: 'Recuperar lo previsto', kind: '', value: 'reset', id: 'btn-adj-reset' } : null,
+    { label: 'Sustituir…', kind: '', value: 'sub', id: 'btn-adj-sub' },
+    { label: m.omitted ? 'Recuperar ejercicio' : (m.doneTotal ? 'Omitir series restantes…' : 'Omitir ejercicio…'), kind: 'danger-outline', value: m.omitted ? 'restore' : 'omit', id: 'btn-adj-omit' },
+    { label: 'Guardar ajustes', kind: 'primary', value: 'save', id: 'btn-adj-save' }].filter(Boolean) });
+
+  if (r === 'save') {
+    const values = Object.fromEntries([...st.touched].map(f => [f, st.values[f]]));
+    await applyAdjust(session.id, item, seg.segId, { sets: st.sets, restSec: st.restTouched ? st.rest : undefined, values, scope: st.scope });
+    clearDrafts(seg.segId + '#');
+    toast('Ajustes guardados'); rerender(true);
+  } else if (r === 'reset') {
+    await resetAdjust(session.id, item); clearDrafts(item.id);
+    toast('Valores previstos recuperados'); rerender(true);
+  } else if (r === 'omit') omitFlow(ctx, x);
+  else if (r === 'restore') { await restoreItem(session.id, item); toast('Ejercicio recuperado'); rerender(true); }
+  else if (r === 'sub') substituteFlow(ctx, x);
+}
+
+// --- Omitir --------------------------------------------------------------------------
+
+function reasonChips(st, onChange) {
+  return el('div', { class: 'chips wrap reasons' }, Object.entries(OMIT_REASONS).map(([k, label]) =>
+    el('button', { class: `chip ${st.reason === k ? 'on' : ''}`, dataset: { reason: k }, onclick: (e) => { e.preventDefault(); st.reason = k; onChange(); } }, label)));
+}
+
+async function omitFlow(ctx, x) {
+  const { session, models, infos, rerender } = ctx;
+  const { item } = x;
+  const m = models.get(item.id);
+  const { ex } = infos.get(item.id);
+  const st = { reason: null };
+  const note = el('textarea', { class: 'text-input note', rows: '2', placeholder: 'Nota (opcional)' });
+  const holder = el('div', {});
+  const paint = () => holder.replaceChildren(
+    el('p', {}, m.doneTotal ? `Se ${m.doneTotal === 1 ? 'conserva la serie hecha' : `conservan las ${m.doneTotal} series hechas`} y se omiten las restantes.` : 'Se omite el ejercicio en esta sesión.'),
+    el('p', { class: 'field-label' }, 'Motivo'), reasonChips(st, paint), note);
+  paint();
+  const r = await sheet({ title: `Omitir · ${ex.name}`, content: holder, actions: [
+    { label: 'Cancelar', kind: 'ghost', value: null },
+    { label: 'Sustituir en su lugar', kind: '', value: 'sub', id: 'btn-omit-sub' },
+    { label: 'Omitir', kind: 'primary', id: 'btn-omit-confirm', onClick: () => { if (!st.reason) { toast('Elige un motivo', 'error'); return false; } return 'omit'; } }] });
+  if (r === 'sub') return substituteFlow(ctx, x);
+  if (r !== 'omit') return;
+  await omitItem(session.id, item, { reason: st.reason, note: note.value.trim() });
+  if (st.reason === 'pain') await offerDiscomfort(session, item, ex);
+  toast('Ejercicio omitido'); rerender(true);
+}
+
+async function offerDiscomfort(session, item, ex) {
+  const t = el('textarea', { class: 'text-input note', rows: '2', placeholder: 'Zona y descripción' });
+  const r = await sheet({ title: '¿Quieres apuntar la molestia?', content: el('div', {},
+    el('p', { class: 'muted' }, 'Es opcional. Quedará en tu registro de molestias junto a esta sesión.'), t,
+    el('p', { class: 'muted small-text' }, 'Si una molestia persiste, empeora o te impide apoyar con normalidad, consulta con un profesional.')),
+    actions: [{ label: 'No, gracias', kind: 'ghost', value: false }, { label: 'Guardar', kind: 'primary', value: true, id: 'btn-pain-save' }] });
+  if (r && t.value.trim()) await addWellnessNote(session, t.value.trim(), { itemId: item.id, exerciseId: ex.id, context: 'omit' });
+}
+
+// --- Sustituir -------------------------------------------------------------------------
+
+async function substituteFlow(ctx, x) {
+  const { exercises, infos } = ctx;
+  const { item } = x;
+  const { ex: current } = infos.get(item.id);
+  const original = exercises.get(item.exerciseId) || current;
+  const search = el('input', { class: 'text-input', type: 'search', placeholder: 'Buscar ejercicio', id: 'sub-search', autocomplete: 'off' });
+  const list = el('div', { class: 'ex-list' });
+  let picked = null;
+  const all = [...exercises.values()].filter(e => e.id !== current.id);
+  const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const paintList = () => {
+    const q = norm(search.value.trim());
+    const items = all.filter(e => !q || norm(e.name).includes(q) || norm(e.nameEn || '').includes(q))
+      .sort((a, b) => (b.category === original.category) - (a.category === original.category) || a.name.localeCompare(b.name, 'es'));
+    list.replaceChildren(...items.slice(0, 40).map(e => el('button', { class: 'ex-row', dataset: { ex: e.id }, onclick: (ev) => { ev.preventDefault(); picked = e; document.querySelector('dialog.sheet #btn-sub-pick')?.click(); } },
+      el('span', {}, e.name), el('small', { class: 'muted' }, `${CATEGORIES[e.category] || ''} · ${EQUIPMENT[e.equipment]?.label || ''}`))));
+    if (!items.length) list.replaceChildren(el('p', { class: 'muted' }, 'Ningún ejercicio coincide.'));
+  };
+  search.addEventListener('input', paintList);
+  paintList();
+  const r = await sheet({ title: `Sustituir ${current.name}`, content: el('div', {}, search, list), actions: [
+    { label: 'Cancelar', kind: 'ghost', value: null },
+    { label: 'Crear ejercicio nuevo', kind: '', value: 'new', id: 'btn-sub-new' },
+    { label: 'Elegir', kind: 'primary hidden', id: 'btn-sub-pick', onClick: () => picked ? 'pick' : false }] });
+  if (r === 'pick' && picked) return reviewSubstitution(ctx, x, picked, {});
+  if (r === 'new') {
+    const created = await createExerciseFlow(search.value.trim(), original);
+    if (created) { ctx.exercises.set(created.id, created); return reviewSubstitution(ctx, x, created, {}); }
+  }
+}
+
+const MEASURES = [
+  { key: 'load,reps', label: 'Peso y repeticiones' },
+  { key: 'reps', label: 'Repeticiones' },
+  { key: 'time', label: 'Tiempo' },
+  { key: 'load,time', label: 'Peso y tiempo' },
+  { key: 'distance', label: 'Distancia' },
+  { key: 'load,distance', label: 'Peso y distancia' },
+  { key: 'time,distance', label: 'Tiempo y distancia (cardio)' },
+  { key: '', label: 'Solo marcar como hecho' },
+];
+
+async function createExerciseFlow(initialName, original) {
+  const name = el('input', { class: 'text-input', id: 'new-ex-name', placeholder: 'Nombre del ejercicio', value: initialName || '' });
+  const measure = el('select', { class: 'text-input', id: 'new-ex-measure' }, MEASURES.map(mm => el('option', { value: mm.key }, mm.label)));
+  measure.value = (original?.fields || ['load', 'reps']).join(',');
+  if (![...measure.options].some(o => o.value === measure.value)) measure.value = 'load,reps';
+  const equip = el('select', { class: 'text-input', id: 'new-ex-equip' }, Object.entries(EQUIPMENT).map(([k, v]) => el('option', { value: k }, v.label)));
+  equip.value = original?.equipment || 'other';
+  const loadType = el('select', { class: 'text-input', id: 'new-ex-loadtype' }, Object.entries(LOAD_TYPES).filter(([k]) => k !== 'bodyweight').map(([k, v]) => el('option', { value: k }, v)));
+  const uni = el('input', { type: 'checkbox', id: 'new-ex-uni' }); uni.checked = !!original?.unilateral;
+  const r = await sheet({ title: 'Nuevo ejercicio', content: el('div', { class: 'form' },
+    el('label', { class: 'field' }, 'Nombre', name),
+    el('label', { class: 'field' }, 'Cómo se mide', measure),
+    el('label', { class: 'field' }, 'Material', equip),
+    el('label', { class: 'field' }, 'Qué indica el peso', loadType),
+    el('label', { class: 'check' }, uni, ' Unilateral (por lados)'),
+    el('p', { class: 'muted small-text' }, 'Se guardará en tu biblioteca para reutilizarlo.')),
+    actions: [{ label: 'Cancelar', kind: 'ghost', value: null }, { label: 'Crear', kind: 'primary', id: 'btn-new-ex-save', onClick: () => {
+      if (!name.value.trim()) { toast('Escribe un nombre', 'error'); return false; } return 'ok'; } }] });
+  if (r !== 'ok') return null;
+  const fields = measure.value ? measure.value.split(',') : [];
+  const ex = await createExercise({ name: name.value, fields, unilateral: uni.checked, equipment: equip.value, loadType: loadType.value, category: original?.category });
+  toast('Ejercicio añadido a la biblioteca');
+  return ex;
+}
+
+async function reviewSubstitution(ctx, x, subEx, { reason = null, note = null }) {
+  const { session, models, rerender } = ctx;
+  const { item } = x;
+  const m = models.get(item.id);
+  const fields = subEx.fields || [];
+  const remainingDefault = Math.max(1, m.T - m.doneTotal);
+  const base = {};
+  for (const [k, v] of Object.entries(item.target || {})) if (k !== 'load' && fields.includes(k)) base[k] = Array.isArray(v) ? v[0] : v;
+  const st = { remaining: remainingDefault, values: { ...base }, touched: new Set(), reason, rest: effectiveRest(session, item) };
+  const noteEl = el('textarea', { class: 'text-input note', rows: '2', placeholder: 'Nota (opcional)' }, note || '');
+  const holder = el('div', {});
+  const paint = () => holder.replaceChildren(
+    el('p', {}, m.doneTotal ? `${m.doneTotal === 1 ? 'La serie hecha se conserva' : `Las ${m.doneTotal} series hechas se conservan`}. ${subEx.name} sustituye a las restantes.` : `${subEx.name} sustituye al ejercicio en esta sesión.`),
+    el('p', { class: 'muted small-text' }, 'La carga no se hereda: se usará el historial de este ejercicio si existe.'),
+    el('p', { class: 'field-label' }, 'Series con el sustituto'),
+    miniStepper('series', () => st.remaining, v => { st.remaining = v; }, v => String(v), (v, d) => Math.min(50, Math.max(1, v + d)), 1, 50, 'sub-sets'),
+    fields.filter(f => f !== 'load').length ? el('p', { class: 'field-label' }, 'Previsto para el sustituto') : null,
+    fields.filter(f => f !== 'load').length ? el('div', { class: 'steppers' }, fields.filter(f => f !== 'load').map(f => {
+      const row = miniStepper(unitLabel(f, subEx), () => st.values[f] ?? null, v => { st.values[f] = v; st.touched.add(f); }, v => fmtValue(f, v, subEx), (v, d) => stepValue(f, v, d, subEx), 0, 0, `sub-${f}`);
+      row.querySelector('.step-val').addEventListener('click', async (e) => { e.preventDefault(); const r = await askNumber(f, st.values[f] ?? null, subEx); if (r !== undefined) { st.values[f] = r; st.touched.add(f); paint(); } });
+      return row;
+    })) : null,
+    el('p', { class: 'field-label' }, 'Motivo'), reasonChips(st, paint), noteEl);
+  paint();
+  const r = await sheet({ title: `Sustituir por ${subEx.name}`, content: holder, actions: [
+    { label: 'Cancelar', kind: 'ghost', value: null },
+    { label: 'Sustituir', kind: 'primary', id: 'btn-sub-confirm', onClick: () => { if (!st.reason) { toast('Elige un motivo', 'error'); return false; } return 'ok'; } }] });
+  if (r !== 'ok') return;
+  // Previsto heredado y compatible (sin carga), con los cambios que hayas hecho aquí.
+  const values = Object.fromEntries([...st.touched].map(f => [f, st.values[f]]));
+  await substituteItem(session.id, item, { exerciseId: subEx.id, reason: st.reason, note: noteEl.value.trim(), sets: m.doneTotal + st.remaining, values });
+  clearDrafts(item.id);
+  ui.focusItemId = item.id; ui.anchorItemId = item.id;
+  toast(`Sustituido por ${subEx.name}`); rerender(true);
+}
+
+async function undoSubFlow(session, item, subEx, origEx, rerender) {
+  const ok = await confirmSheet('Deshacer sustitución', `Volverá ${origEx.name} para las series pendientes. Las series hechas con ${subEx.name} se conservan.`, 'Deshacer');
+  if (!ok) return;
+  await undoSubstitution(session.id, item);
+  clearDrafts(item.id);
+  toast('Sustitución deshecha'); rerender(true);
+}
+
+// --- Terminar ----------------------------------------------------------------------------
+
+async function finishFlow(sessionId, done, total) {
+  const session = await get('sessions', sessionId);
   let rpe = null;
   const rpeNum = el('span', { class: 'num' }, '—');
   const rpeVal = el('button', { class: 'step-val empty', onclick: (e) => { e.preventDefault(); rpe = null; paint(); } }, rpeNum);

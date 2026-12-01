@@ -1,7 +1,7 @@
 // Identificadores propios de esta app. Todo lo que comparte origen con otras
 // apps en GitHub Pages (IndexedDB, cachés, localStorage) usa estos nombres.
 export const APP_ID = 'preparacion-atletica';
-export const APP_VERSION = '0.2.1'; // debe coincidir con VERSION en sw.js
+export const APP_VERSION = '0.3.0'; // debe coincidir con VERSION en sw.js
 export const DB_NAME = 'pfa-preparacion-atletica';
 export const CACHE_PREFIX = 'pfa-'; // usado en sw.js
 

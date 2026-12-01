@@ -2,7 +2,7 @@ import { APP_VERSION, SCHEMA_VERSION } from './config.js';
 import { openDB, getMeta, setMeta, previewImport, applyImport, clearAllData, listSnapshots, del, readAllData, countData, nowISO, setVersionChangeHandler } from './db.js';
 import { buildExport, exportFileName, exportToBlob, markExported, validateImport, createSnapshot, totalRecords } from './backup.js';
 import { el, toast, sheet, confirmSheet, formatDate, daysSince, formatBytes } from './ui.js';
-import { renderEntrenar, renderSesion, leaveSessionView, importInput } from './train.js';
+import { renderEntrenar, renderSesion, leaveSessionView, importInput, wakeLockSupported } from './train.js';
 import { activeSession } from './session.js';
 import { getAll } from './db.js';
 
@@ -187,6 +187,18 @@ async function renderAjustes() {
       el('ul', { class: 'plain' }, plan.history.slice().reverse().map(h =>
         el('li', {}, `${h.status === 'active' ? 'Activado' : 'Pausado'} · ${formatDate(h.at)}`)))) : null,
   ));
+
+  // Durante la sesión
+  const autoRest = await getMeta('autoRest', true);
+  const keepOn = await getMeta('keepScreenOn', false);
+  const toggle = (id, label, help, value, key) => el('label', { class: 'switch-row' },
+    el('span', {}, el('strong', {}, label), el('br'), el('span', { class: 'muted small-text' }, help)),
+    el('input', { type: 'checkbox', class: 'switch', id, checked: value, onchange: async (e) => { await setMeta(key, e.target.checked); toast('Guardado'); } }));
+  sections.push(el('section', { class: 'card', id: 'sesion' },
+    el('h2', {}, 'Durante la sesión'),
+    toggle('set-autorest', 'Cronómetro de descanso automático', 'Empieza al confirmar cada serie, si hay descanso previsto.', autoRest, 'autoRest'),
+    toggle('set-keepon', 'Mantener la pantalla encendida', wakeLockSupported() ? 'Solo mientras una sesión está abierta. Gasta más batería.' : 'Este navegador no lo permite.', keepOn, 'keepScreenOn'),
+    el('p', { class: 'muted small-text' }, 'El aviso sonoro del descanso solo suena con la app abierta en pantalla.')));
 
   // Rutinas
   const tpls = data.templates.filter(t => !t.archived).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));

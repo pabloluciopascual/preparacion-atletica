@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.2.1** (paso 2: rutinas importables y registro de sesiones).
+Versión actual: **0.3.0** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 
@@ -50,6 +50,7 @@ Pruebas automáticas (requiere `pip install playwright` y `playwright install ch
 ```bash
 python3 tests/test_app.py        # paso 1: persistencia, offline, copias, convivencia
 python3 tests/test_sessions.py   # paso 2: rutinas y sesiones
+python3 tests/test_adjust.py     # paso 3: descanso, ajustar, omitir, sustituir
 python3 tests/test_migration.py  # migraciones y vuelta atrás
 ```
 

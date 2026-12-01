@@ -295,3 +295,52 @@ textarea.note { width: 100%; resize: vertical; min-height: 0; }
 .time-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .text-input.num { font-size: 24px; text-align: center; }
 .field-label { margin: 14px 0 6px; color: var(--muted); }
+
+/* ---------- Paso 3: ajustes, omitir, sustituir, descanso ---------- */
+.tag.adj { background: color-mix(in srgb, #a78bfa 22%, transparent); color: #b9a3ff; }
+.tag.warnt { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+@media (prefers-color-scheme: light) { .tag.adj { color: #6d4fd1; } }
+.card.item.omitted .item-name { color: var(--muted); }
+.sub-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; margin: 2px 0 6px; }
+.reuse { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin: 6px 0;
+  border: 1px dashed color-mix(in srgb, #a78bfa 55%, transparent); border-radius: 12px; font-size: 15px; }
+.card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.card-actions .btn.small { min-height: 44px; padding: 6px 18px; }
+.omit-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 2px; border-top: 1px solid var(--line); font-size: 15px; }
+.seg-label { margin: 10px 0 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.rest-note { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.chips.wrap { flex-wrap: wrap; margin-bottom: 10px; }
+.chips.wrap .chip { flex: 0 1 auto; padding: 6px 12px; }
+.reasons .chip { min-height: 44px; }
+.adjust .stepper-row { margin-bottom: 6px; }
+.ex-list { display: flex; flex-direction: column; max-height: 48vh; overflow-y: auto; margin-top: 8px; }
+.ex-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 8px 4px;
+  border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.btn.hidden { display: none; }
+.form .field { margin-top: 10px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 10px; }
+.check input { width: 22px; height: 22px; }
+select.text-input { appearance: auto; }
+.link-btn.tiny { font-size: 13px; min-height: 28px; padding: 2px 0; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.switch { appearance: none; -webkit-appearance: none; flex: none; width: 52px; height: 32px; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(20px); }
+
+body.has-rest .view { padding-bottom: calc(env(safe-area-inset-bottom) + 250px); }
+.rest-panel {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+  max-width: 640px; margin: 0 auto;
+  padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px);
+  background: var(--surface); border-top: 2px solid var(--accent); border-radius: 18px 18px 0 0;
+  box-shadow: 0 -6px 24px rgba(0,0,0,.35);
+}
+.rest-top { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; }
+.rest-time { font-size: 52px; font-weight: 700; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.rest-time.over { color: var(--ok); }
+.rest-sub { text-align: center; font-size: 14px; color: var(--muted); margin-bottom: 8px; }
+.rest-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.rest-btn { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.rest-btn:active { transform: scale(.96); }
+.rest-end { margin-top: 8px; min-height: 50px; }
