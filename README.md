@@ -1,0 +1,81 @@
+# Preparación atlética
+
+App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
+
+Versión actual: **0.1.0** (paso 1: esqueleto, almacenamiento y copias de seguridad).
+
+## Estructura
+
+```
+index.html              Página única
+manifest.webmanifest    Datos de instalación
+sw.js                   Service worker (offline, actualizaciones)
+css/app.css             Estilos
+js/config.js            Nombres propios y versiones
+js/schema.js            Almacenes y migraciones del formato de datos
+js/db.js                Acceso a IndexedDB (transacciones atómicas)
+js/backup.js            Exportar, validar importación, copias internas
+js/ui.js                Utilidades de interfaz
+js/app.js               Pantallas y navegación
+icons/                  Iconos
+tests/test_app.py       Pruebas automáticas (no se publican en la app)
+```
+
+Sin dependencias externas, sin paso de compilación, sin analítica.
+
+## Aislamiento respecto a otras apps del mismo dominio
+
+En GitHub Pages todas las apps de `usuario.github.io` comparten origen. Por eso:
+- Base de datos: `pfa-preparacion-atletica`.
+- Cachés: prefijo `pfa-`; el service worker solo borra cachés `pfa-` antiguas.
+- Ámbito del service worker: solo la carpeta de la app.
+- «Borrar todos los datos» solo vacía la base de datos de esta app.
+- Si otra app borra las cachés de esta, los datos no se ven afectados y la app se repara en la siguiente apertura con conexión.
+
+## Probar en el ordenador
+
+```bash
+python3 -m http.server 8000
+# abrir http://localhost:8000/
+```
+
+Pruebas automáticas (requiere `pip install playwright` y `playwright install chromium`):
+
+```bash
+python3 tests/test_app.py
+```
+
+## Publicar en GitHub Pages
+
+1. Crear un repositorio público nuevo (p. ej. `preparacion-atletica`) y subir **el contenido de esta carpeta** a la raíz.
+2. Settings → Pages → Source: *Deploy from a branch* → Branch `main`, carpeta `/ (root)` → Save.
+3. La app queda en `https://USUARIO.github.io/preparacion-atletica/`.
+
+No cambies después el nombre del repositorio: la dirección de la app cambiaría y la app instalada empezaría vacía (habría que restaurar una copia).
+
+## Instalar en iPhone
+
+1. Abrir la dirección en **Safari** (con conexión).
+2. Compartir → **Añadir a pantalla de inicio** → Añadir.
+3. Abrir siempre desde el icono. Los datos de la app instalada están separados de los de Safari.
+
+## Publicar una actualización
+
+1. Cambiar la versión en `sw.js` (`VERSION`) y en `js/config.js` (`APP_VERSION`); deben coincidir.
+2. Si cambia la estructura de datos: subir `SCHEMA_VERSION` y añadir la migración en `js/schema.js`. Nunca borrar campos sin migrarlos.
+3. Subir los archivos. En la app aparecerá «Hay una versión nueva» → Actualizar. Las actualizaciones nunca tocan los datos.
+
+## Copias de seguridad y recuperación
+
+- **Ajustes → Crear copia**: genera un `.json` completo (con versión de formato y fecha). En iPhone, «Guardar en Archivos» → iCloud Drive u otra carpeta.
+- **Importar copia**: muestra una vista previa antes de cambiar nada.
+  - *Fusionar*: añade lo que falte; no duplica ni sobrescribe.
+  - *Restaurar*: deja la app exactamente como la copia (para un móvil nuevo o tras borrar datos).
+- Antes de importar, restaurar o borrar se guarda una **copia interna** automática (se conservan las 5 últimas). Están en el mismo teléfono: sirven para deshacer errores, no sustituyen a la copia en Archivos.
+- Un archivo inválido o de una versión futura se rechaza sin modificar nada.
+
+## Limitaciones conocidas
+
+- iOS puede borrar datos de webs en situaciones de poco espacio; el almacenamiento persistente reduce el riesgo pero no lo elimina. Haz copias periódicas.
+- Las pruebas automáticas usan Chromium. El comportamiento en Safari/iOS (instalación, offline, menú de compartir) se verifica en el teléfono real.
+- Borrar los datos de sitios web de Safari en Ajustes de iOS o eliminar el icono de la app puede borrar los registros.
