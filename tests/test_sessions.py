@@ -217,6 +217,7 @@ def main():
             pg.locator('.tpl-card', has_text='Ejemplo · Cardio').get_by_text('Empezar').click(); pg.wait_for_selector('.current')
             t_c = pg.locator('.card.item.focused').inner_text()
             check('Otra rutina, mismo contexto (series, tiempo): usa la referencia y dice de dónde viene', 'Última vez' in t_c and 'Full body' in t_c, t_c[:200])
+            check('Lo previsto manda: 10:00 previstos aunque la última vez fueran 5:00', '10:00' in pg.inner_text('.current .step-val'), pg.inner_text('.current .step-val'))
             pg.locator('.card.item', has_text='Remo ergómetro').nth(1).locator('.item-head').click(); pg.wait_for_timeout(150)
             check('Otra rutina, contexto distinto (intervalos con vatios): sin referencia', 'Sin referencias anteriores en este contexto' in pg.locator('.card.item.focused').inner_text())
 

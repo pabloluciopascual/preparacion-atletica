@@ -216,7 +216,16 @@ function prefill(item, ex, n, prev) {
     const t = item.target?.[f];
     return [f, t == null ? null : Array.isArray(t) ? t[0] : t];
   }));
-  const pick = v => Object.fromEntries(fields.map(f => [f, v?.[f] ?? null]));
+  // Lo previsto manda en lo que el plan fija (reps, tiempo, distancia…): se conserva
+  // lo de la última vez solo si está dentro de lo previsto. La carga no se prescribe:
+  // siempre sale de la última vez (o de lo indicado en la plantilla si no hay historial).
+  const pick = v => Object.fromEntries(fields.map(f => {
+    const pv = v?.[f] ?? null;
+    const t = item.target?.[f];
+    if (f === 'load' || t == null) return [f, pv ?? (t == null ? null : Array.isArray(t) ? t[0] : t)];
+    const inside = pv != null && (Array.isArray(t) ? pv >= t[0] && pv <= t[1] : pv === t);
+    return [f, inside ? pv : Array.isArray(t) ? t[0] : t];
+  }));
   if (g && g.some(s => s.side === 'L' || s.side === 'R')) {
     const L = g.find(s => s.side === 'L'), R = g.find(s => s.side === 'R');
     return { split: true, sides: { L: pick(L?.values), R: pick(R?.values || L?.values) } };

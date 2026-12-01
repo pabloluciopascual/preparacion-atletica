@@ -2,7 +2,10 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.2.0 · 1/12/2026
+## 0.2.1 · 1/12/2026
+- Relleno de series: lo previsto manda en repeticiones, tiempo y distancia; se conserva lo de la última vez solo si está dentro de lo previsto. La carga sale siempre de la última vez (la app no prescribe cargas).
+
+## 0.2.0 · 1/12/2026 · commit `d57f157`
 - Rutinas importables desde un archivo JSON (formato `preparacion-atletica.templates` v1), con validación, vista previa y versiones. Importar nunca borra rutinas anteriores ni historial.
 - Pestaña Entrenar: empezar cualquier rutina, con el plan activo o en pausa.
 - Registro de series:
