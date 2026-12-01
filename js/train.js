@@ -15,55 +15,30 @@ import {
   createExercise, OMIT_REASONS,
 } from './session.js';
 import { setMeta } from './db.js';
+import { onTick, restPhase, unlockAudio } from './runtime.js';
 import { EQUIPMENT, LOAD_TYPES, CATEGORIES } from './templates.js';
 
-const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), timer: null, sessionId: null, sessionView: false, keepOn: false };
+const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), unsub: null, sessionId: null, sessionView: false };
 const ROUND_BLOCKS = new Set(['emom', 'circuit', 'intervals']);
 
 export function leaveSessionView() {
-  clearInterval(ui.timer); ui.timer = null; ui.sessionView = false;
+  ui.unsub?.(); ui.unsub = null; ui.sessionView = false;
   document.body.classList.remove('has-rest');
-  applyWakeLock(false);
 }
 
-// ---------------------------------------------------------------------------
-// Sonido (solo con la app en pantalla) y pantalla encendida (opcional)
-// ---------------------------------------------------------------------------
+// --- Valores no confirmados: se guardan para no perderlos al navegar o cerrar la app.
+const DRAFTS_KEY = 'pfa-drafts';
+function saveDrafts() {
+  try { localStorage.setItem(DRAFTS_KEY, JSON.stringify({ sessionId: ui.sessionId, drafts: Object.fromEntries(ui.drafts) })); } catch {}
+}
+function loadDrafts(sessionId) {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFTS_KEY) || 'null');
+    return d && d.sessionId === sessionId ? new Map(Object.entries(d.drafts || {})) : new Map();
+  } catch { return new Map(); }
+}
+export function clearStoredDrafts() { try { localStorage.removeItem(DRAFTS_KEY); } catch {} }
 
-let audioCtx = null;
-function unlockAudio() {
-  try {
-    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  } catch { audioCtx = null; }
-}
-function beep(kind) {
-  if (!audioCtx) return;
-  try {
-    const tones = kind === 'max' ? [[880, 0, .22], [880, .32, .22], [988, .64, .45]] : [[660, 0, .18], [880, .24, .3]];
-    const t0 = audioCtx.currentTime + 0.02;
-    for (const [f, start, dur] of tones) {
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.type = 'sine'; o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t0 + start);
-      g.gain.exponentialRampToValueAtTime(0.5, t0 + start + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
-      o.connect(g); g.connect(audioCtx.destination);
-      o.start(t0 + start); o.stop(t0 + start + dur + 0.05);
-    }
-  } catch {}
-}
-
-let wakeLock = null;
-async function applyWakeLock(on) {
-  try {
-    if (on && 'wakeLock' in navigator && document.visibilityState === 'visible') {
-      if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
-    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
-  } catch { wakeLock = null; }
-}
-document.addEventListener('visibilitychange', () => { if (ui.sessionView && ui.keepOn) applyWakeLock(true); });
-export const wakeLockSupported = () => 'wakeLock' in navigator;
 
 // ---------------------------------------------------------------------------
 // Entrenar
@@ -103,7 +78,7 @@ export async function renderEntrenar(rerender) {
       el('div', { class: 'row' }, el('h2', {}, t.name), el('span', { class: 'muted small-nb' }, `v${t.currentVersion}`)),
       v?.description ? el('p', { class: 'muted' }, v.description) : null,
       el('p', { class: 'muted' }, `${v?.blocks.length || 0} bloques · ${nEx} ejercicios`),
-      el('button', { class: 'btn primary', dataset: { tpl: t.id }, onclick: () => start(t, active) }, 'Empezar')));
+      el('button', { class: `btn ${active ? '' : 'primary'}`, dataset: { tpl: t.id }, onclick: () => start(t, active) }, 'Empezar')));
   }
   nodes.push(el('button', { class: 'btn ghost', id: 'btn-import-tpl', onclick: () => fileInput.click() }, 'Importar rutinas'), fileInput);
   return el('div', { class: 'stack' }, nodes);
@@ -398,17 +373,17 @@ function segInfo(m, item, exercises) {
 
 function clearDrafts(prefix) {
   for (const k of [...ui.drafts.keys()]) if (k.startsWith(prefix)) ui.drafts.delete(k);
+  saveDrafts();
 }
 
 export async function renderSesion(id, rerender) {
   const session = await get('sessions', id);
   if (!session) return el('section', { class: 'card' }, el('h2', {}, 'Sesión no encontrada'), el('a', { class: 'btn', href: '#/entrenar' }, 'Volver'));
-  if (ui.sessionId !== id) { ui.sessionId = id; ui.focusItemId = null; ui.anchorItemId = null; ui.drafts.clear(); }
+  if (ui.sessionId !== id) { ui.sessionId = id; ui.focusItemId = null; ui.anchorItemId = null; ui.drafts = loadDrafts(id); }
   const readOnly = session.status !== 'in_progress';
   const settings = { autoRest: await getMeta('autoRest', true), keepOn: await getMeta('keepScreenOn', false) };
   leaveSessionView();
-  ui.sessionView = !readOnly; ui.keepOn = settings.keepOn;
-  if (!readOnly && settings.keepOn) applyWakeLock(true);
+  ui.sessionView = !readOnly;
 
   const exercises = new Map((await getAll('exercises')).map(e => [e.id, e]));
   const sets = await setsOf(id);
@@ -485,7 +460,7 @@ export async function renderSesion(id, rerender) {
 
   const restEl = readOnly ? null : restPanel(session, rerender);
   document.body.classList.toggle('has-rest', !!restEl);
-  if (!readOnly) ui.timer = setInterval(() => { updateSince(); restEl?._tick?.(); }, 500);
+  if (!readOnly) ui.unsub = onTick((s, st) => { if (s?.id === id) { session.lastSetAt = s.lastSetAt; updateSince(); restEl?._paint?.(s.rest, st); } });
   return el('div', { class: 'session' }, header, el('div', { class: 'stack' }, cards), restEl);
 }
 
@@ -496,37 +471,34 @@ function restPanel(session, rerender) {
   let rest = session.rest;
   const timeEl = el('div', { class: 'rest-time' });
   const subEl = el('div', { class: 'rest-sub' });
+  const badge = el('span', { class: 'rest-badge' });
   const pauseBtn = el('button', { class: 'rest-btn', id: 'rest-pause' });
-  const plannedTxt = rest.max != null ? `${formatTime(rest.min)}–${formatTime(rest.max)}` : formatTime(rest.min);
+  const plannedTxt = rest.max != null ? `${formatClock(rest.min)}–${formatClock(rest.max)}` : formatClock(rest.min);
   const act = (fn) => async () => {
     const s = await updateRest(session.id, fn);
-    rest = s.rest || rest; session.rest = s.rest; paint();
+    rest = s.rest || rest; session.rest = s.rest; paint(rest, restPhase(rest));
   };
-  // Si al abrir ya se había superado el mínimo o el máximo, no se repite la señal.
-  const st0 = restStatus(rest);
-  if (st0.remaining <= 0 && !rest.signaledMin) { rest.signaledMin = true; updateRest(session.id, r => { r.signaledMin = true; }); }
-  if (st0.toMax != null && st0.toMax <= 0 && !rest.signaledMax) { rest.signaledMax = true; updateRest(session.id, r => { r.signaledMax = true; }); }
-
-  const paint = () => {
-    const st = restStatus(rest);
-    if (st.remaining > 0) { timeEl.textContent = formatClock(st.remaining); timeEl.classList.remove('over'); }
-    else { timeEl.textContent = '+' + formatClock(-st.remaining); timeEl.classList.add('over'); }
+  const paint = (r, st) => {
+    if (!r) return;
+    rest = r;
+    st = st || restPhase(rest);
+    if (st.remaining > 0) timeEl.textContent = formatClock(st.remaining);
+    else timeEl.textContent = '+' + formatClock(-st.remaining);
     let sub;
     if (st.paused) sub = 'Cuenta atrás en pausa';
-    else if (st.remaining > 0) sub = rest.max != null ? `Mínimo en ${formatClock(st.remaining)}` : 'Descansando';
-    else if (st.toMax != null && st.toMax > 0) sub = `Mínimo alcanzado · máximo en ${formatClock(st.toMax)}`;
-    else if (st.toMax != null) sub = 'Máximo alcanzado';
-    else sub = 'Descanso previsto cumplido';
+    else if (st.phase === 'counting') sub = rest.max != null ? `Mínimo en ${formatClock(st.remaining)}` : 'Descansando';
+    else if (st.phase === 'min') sub = `Máximo en ${formatClock(st.toMax)}`;
+    else sub = rest.max != null ? 'Tiempo extra' : 'Tiempo extra';
     subEl.textContent = `${sub} · real ${formatClock(st.real)}`;
+    badge.textContent = st.phase === 'counting' ? 'Descanso' : st.phase === 'min' ? 'Mínimo cumplido' : (rest.max != null ? 'Máximo alcanzado' : 'Descanso cumplido');
+    panel.dataset.phase = st.paused ? 'paused' : st.phase;
     pauseBtn.textContent = st.paused ? 'Reanudar' : 'Pausa';
-    if (!st.paused && st.remaining <= 0 && !rest.signaledMin) { rest.signaledMin = true; beep('min'); updateRest(session.id, r => { r.signaledMin = true; }); }
-    if (!st.paused && st.toMax != null && st.toMax <= 0 && !rest.signaledMax) { rest.signaledMax = true; beep('max'); updateRest(session.id, r => { r.signaledMax = true; }); }
   };
   pauseBtn.addEventListener('click', act((r, now) => {
     if (r.pausedAt != null) { r.pausedMs += now - r.pausedAt; r.pausedAt = null; } else r.pausedAt = now;
   }));
   const panel = el('div', { class: 'rest-panel', id: 'rest-panel' },
-    el('div', { class: 'rest-top' }, el('span', {}, 'Descanso'), el('span', { class: 'muted' }, `previsto ${plannedTxt}`)),
+    el('div', { class: 'rest-top' }, badge, el('span', { class: 'muted' }, `previsto ${plannedTxt}`)),
     timeEl, subEl,
     el('div', { class: 'rest-btns' },
       el('button', { class: 'rest-btn', id: 'rest-minus', onclick: act(r => { r.offsetSec -= 30; }) }, '−30 s'),
@@ -537,8 +509,8 @@ function restPanel(session, rerender) {
       const sec = await endRest(session.id, { exact: true });
       toast(`Descanso: ${formatClock(sec)}`); rerender(true);
     } }, 'Terminar descanso'));
-  panel._tick = paint;
-  paint();
+  panel._paint = paint;
+  paint(rest);
   return panel;
 }
 
@@ -631,7 +603,7 @@ function slotCard(ctx) {
         if (!ui.drafts.has(key)) ui.drafts.set(key, { ...initialDraft(n), rir: null, note: null, more: false });
         const draft = ui.drafts.get(key);
         const holder = el('div', { class: 'current' });
-        const paint = () => holder.replaceChildren(
+        const paint = () => { saveDrafts(); holder.replaceChildren(
           el('div', { class: 'current-top' }, el('span', {}, isRound ? `Ronda ${n} de ${sg.planned}` : `Serie ${n}`), el('span', { class: 'muted' }, originText(draft, n))),
           setEditor({ ex, item: { fields }, draft, onChange: paint }),
           el('button', { class: 'btn confirm', id: 'btn-confirm', onclick: async () => {
@@ -640,7 +612,7 @@ function slotCard(ctx) {
               const fresh = await get('sessions', session.id);
               if (fresh.rest) await endRest(session.id, { exact: false });
               await saveSet({ session, segId: sg.segId, exercise: ex, setNumber: n, entries: draftEntries(draft, ex), rir: draft.rir, note: draft.note, restPlannedSec: effRest });
-              ui.drafts.delete(key);
+              ui.drafts.delete(key); saveDrafts();
               ui.anchorItemId = item.id;
               // Avanza solo tras la última serie (o tras cada ronda en EMOM/circuitos).
               if (isRound || n >= sg.planned) ui.focusItemId = null;
@@ -648,7 +620,7 @@ function slotCard(ctx) {
               await rerender(true);
               requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
             } catch (e) { toast(e.message || String(e), 'error'); }
-          } }, fields.length ? '✓ Confirmar serie' : '✓ Marcar como hecho'));
+          } }, fields.length ? '✓ Confirmar serie' : '✓ Marcar como hecho')); };
         paint();
         rows.push(holder);
       } else {
@@ -702,7 +674,7 @@ async function editSavedSet(session, segId, ex, fields, n, group, rerender) {
     toast('Serie corregida');
   } else if (r === 'undo') {
     await unconfirmSet(session, segId, n);
-    ui.drafts.set(`${segId}#${n}`, { ...draft, more: false });
+    ui.drafts.set(`${segId}#${n}`, { ...draft, more: false }); saveDrafts();
     toast('Serie desconfirmada');
   } else return;
   await rerender(true);
@@ -974,10 +946,10 @@ async function finishFlow(sessionId, done, total) {
   if (r === 'finish') {
     await finishSession(session, { rpe, notes: notes.value.trim() || null });
     if (disc.value.trim()) await addWellnessNote(session, disc.value.trim());
-    leaveSessionView(); toast('Sesión guardada'); location.hash = '#/inicio';
+    clearStoredDrafts(); ui.drafts = new Map(); leaveSessionView(); toast('Sesión guardada'); location.hash = '#/inicio';
   } else if (r === 'discard') {
     const ok = await confirmSheet('Descartar sesión', 'La sesión dejará de aparecer, pero no se borra: seguirá en tus copias de seguridad.', 'Descartar', 'danger');
     if (!ok) return;
-    await discardSession(session); leaveSessionView(); toast('Sesión descartada'); location.hash = '#/entrenar';
+    await discardSession(session); clearStoredDrafts(); ui.drafts = new Map(); leaveSessionView(); toast('Sesión descartada'); location.hash = '#/entrenar';
   }
 }

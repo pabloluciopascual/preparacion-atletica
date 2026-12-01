@@ -2,7 +2,17 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.3.1 · 1/12/2026
+## 0.3.2 · 2/12/2026
+- Navegar por toda la app con una sesión en curso, sin terminarla:
+  - la barra de pestañas sigue visible;
+  - en las demás pantallas aparece un aviso de «sesión en curso», con el descanso y un botón «Volver».
+- El cronómetro de descanso sigue funcionando en cualquier pantalla, con un único reloj para toda la app.
+- Los valores tocados y aún no confirmados se conservan al navegar y al cerrar la app.
+- La pantalla se mantiene encendida (si la opción está activada) mientras haya una sesión en curso, en cualquier pantalla.
+- Aviso visual del descanso: verde al cumplir el mínimo, ámbar al superar el máximo, con un destello breve al cruzar cada umbral. Funciona aunque el iPhone esté en silencio. Si la señal llega con la app en segundo plano, solo se muestra el aviso visual al volver.
+- Opción experimental, desactivada por defecto: sonar aunque el iPhone esté en silencio (Audio Session API de Safari). Puede pausar la música de otras apps.
+
+## 0.3.1 · 1/12/2026 · commit `c4636f2`
 - Corrige los botones + y − del descanso en «Ajustar», que no respondían.
 
 ## 0.3.0 · 1/12/2026 · commit `6e3ec97`

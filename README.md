@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.3.1** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
+Versión actual: **0.3.2** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 
@@ -21,6 +21,7 @@ js/ui.js                Utilidades de interfaz
 js/templates.js         Formato de rutinas: validación, vista previa, versiones
 js/session.js           Sesiones y series
 js/train.js             Pantallas Entrenar y sesión
+js/runtime.js           Reloj global: descanso, señales, aviso de sesión en curso, pantalla encendida
 docs/                   Formato de rutinas y ejemplo
 js/app.js               Pantallas y navegación
 icons/                  Iconos

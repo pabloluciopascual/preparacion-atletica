@@ -36,6 +36,9 @@ export const OMIT_REASONS = {
   other: 'Otro motivo',
 };
 
+// Avisa al resto de la app (cronómetro global, aviso de sesión en curso) de un cambio.
+function notify() { try { window.dispatchEvent(new Event('pfa-session-changed')); } catch {} }
+
 export function localDate(d = new Date()) {
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -61,6 +64,7 @@ export async function startFromTemplate(templateId) {
     extraSets: {}, rpe: null, notes: null, createdAt: at, updatedAt: at,
   };
   await put('sessions', session);
+  notify();
   return session;
 }
 
@@ -71,6 +75,7 @@ export async function mutateSession(id, fn) {
   const out = fn(s) || s;
   out.updatedAt = nowISO();
   await put('sessions', out);
+  notify();
   return out;
 }
 
@@ -286,6 +291,7 @@ export async function saveSet({ session, segId, exercise, setNumber, entries, ri
   const isNew = !existing.length;
   writes.push({ store: 'sessions', record: { ...fresh, updatedAt: at, lastSetAt: isNew ? at : fresh.lastSetAt } });
   await writeMany(writes, deletes);
+  notify();
 }
 
 export async function unconfirmSet(session, segId, setNumber) {
@@ -344,6 +350,7 @@ export async function endRest(sessionId, { exact }) {
   const writes = sets.map(x => ({ store: 'sets', record: { ...x, restAfterSec: realSec, restExact: !!exact, updatedAt: at } }));
   writes.push({ store: 'sessions', record: { ...s, rest: null, updatedAt: at } });
   await writeMany(writes);
+  notify();
   return realSec;
 }
 

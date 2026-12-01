@@ -2,7 +2,8 @@ import { APP_VERSION, SCHEMA_VERSION } from './config.js';
 import { openDB, getMeta, setMeta, previewImport, applyImport, clearAllData, listSnapshots, del, readAllData, countData, nowISO, setVersionChangeHandler } from './db.js';
 import { buildExport, exportFileName, exportToBlob, markExported, validateImport, createSnapshot, totalRecords } from './backup.js';
 import { el, toast, sheet, confirmSheet, formatDate, daysSince, formatBytes } from './ui.js';
-import { renderEntrenar, renderSesion, leaveSessionView, importInput, wakeLockSupported } from './train.js';
+import { renderEntrenar, renderSesion, leaveSessionView, importInput } from './train.js';
+import * as runtime from './runtime.js';
 import { activeSession } from './session.js';
 import { getAll } from './db.js';
 
@@ -50,6 +51,7 @@ async function render(keepScroll = false) {
   lastRoute = key;
   const y = window.scrollY;
   document.body.classList.toggle('in-session', r.name === 'sesion');
+  updateActiveBanner(runtime.current(), null);
   const tab = TAB_OF[r.name] || r.name;
   document.querySelectorAll('.tabbar a').forEach(a => a.setAttribute('aria-current', a.dataset.route === tab ? 'page' : 'false'));
   try {
@@ -191,14 +193,16 @@ async function renderAjustes() {
   // Durante la sesión
   const autoRest = await getMeta('autoRest', true);
   const keepOn = await getMeta('keepScreenOn', false);
+  const soundInSilent = await getMeta('soundInSilent', false);
   const toggle = (id, label, help, value, key) => el('label', { class: 'switch-row' },
     el('span', {}, el('strong', {}, label), el('br'), el('span', { class: 'muted small-text' }, help)),
-    el('input', { type: 'checkbox', class: 'switch', id, checked: value, onchange: async (e) => { await setMeta(key, e.target.checked); toast('Guardado'); } }));
+    el('input', { type: 'checkbox', class: 'switch', id, checked: value, onchange: async (e) => { await setMeta(key, e.target.checked); runtime.refresh(); toast('Guardado'); } }));
   sections.push(el('section', { class: 'card', id: 'sesion' },
     el('h2', {}, 'Durante la sesión'),
     toggle('set-autorest', 'Cronómetro de descanso automático', 'Empieza al confirmar cada serie, si hay descanso previsto.', autoRest, 'autoRest'),
-    toggle('set-keepon', 'Mantener la pantalla encendida', wakeLockSupported() ? 'Solo mientras una sesión está abierta. Gasta más batería.' : 'Este navegador no lo permite.', keepOn, 'keepScreenOn'),
-    el('p', { class: 'muted small-text' }, 'El aviso sonoro del descanso solo suena con la app abierta en pantalla.')));
+    toggle('set-silent', 'Sonar aunque el iPhone esté en silencio (experimental)', runtime.audioSessionSupported() ? 'Puede pausar la música de otras apps al sonar la señal.' : 'Este navegador no lo permite.', soundInSilent, 'soundInSilent'),
+    toggle('set-keepon', 'Mantener la pantalla encendida', runtime.wakeLockSupported() ? 'Solo mientras hay una sesión en curso. Gasta más batería.' : 'Este navegador no lo permite.', keepOn, 'keepScreenOn'),
+    el('p', { class: 'muted small-text' }, 'El aviso sonoro del descanso solo suena con la app abierta en pantalla. El aviso visual funciona siempre, también en silencio.')));
 
   // Rutinas
   const tpls = data.templates.filter(t => !t.archived).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
@@ -440,6 +444,30 @@ async function storageSection() {
     }) }, 'Solicitar almacenamiento persistente') : null);
 }
 
+// --- Aviso de sesión en curso (en cualquier pantalla menos la propia sesión) ------------
+
+let bannerEl = null;
+function formatClockShort(sec) { const s = Math.max(0, Math.round(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+function updateActiveBanner(session, st) {
+  const inSession = currentRoute().name === 'sesion';
+  const show = !!session && !inSession;
+  document.body.classList.toggle('has-active', show);
+  if (!show) { bannerEl?.remove(); bannerEl = null; return; }
+  if (!bannerEl) {
+    bannerEl = el('a', { class: 'active-banner', id: 'active-banner', href: `#/sesion/${session.id}` },
+      el('span', { class: 'dot', 'aria-hidden': 'true' }),
+      el('span', { class: 'ab-text' }), el('span', { class: 'ab-rest' }), el('span', { class: 'ab-go' }, 'Volver'));
+    document.body.append(bannerEl);
+  }
+  bannerEl.href = `#/sesion/${session.id}`;
+  bannerEl.querySelector('.ab-text').textContent = session.templateName || 'Sesión en curso';
+  const r = bannerEl.querySelector('.ab-rest');
+  if (st) {
+    r.textContent = st.remaining > 0 ? `Descanso ${formatClockShort(st.remaining)}` : `+${formatClockShort(-st.remaining)}`;
+    bannerEl.dataset.phase = st.paused ? 'paused' : st.phase;
+  } else { r.textContent = ''; delete bannerEl.dataset.phase; }
+}
+
 // --- Service worker y actualizaciones -------------------------------------------
 
 let swReg = null;
@@ -494,6 +522,9 @@ async function start() {
 
   // En la app instalada se pide almacenamiento persistente (no muestra avisos en Safari/Chrome).
   if (isStandalone()) { try { await navigator.storage?.persist?.(); } catch {} }
+
+  runtime.onTick((session, st) => updateActiveBanner(session, st));
+  runtime.start();
 
   window.addEventListener('hashchange', async () => {
     await render();
