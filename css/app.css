@@ -382,3 +382,73 @@ body.rest-flash-max .rest-panel, body.rest-flash-max .active-banner { animation:
 .rest-btn { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .rest-btn:active { transform: scale(.96); }
 .rest-end { margin-top: 8px; min-height: 50px; }
+
+/* ---------- Paso 4: historial y actividades ---------- */
+.hist-top { display: flex; align-items: center; gap: 10px; }
+.hist-top .seg { flex: 1; }
+.hist-top .btn.small { min-height: 44px; }
+.fchip { flex: 0 1 auto; }
+.week { display: flex; flex-direction: column; gap: 8px; }
+.week-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 6px 2px 0; font-size: 15px; }
+.week-head .muted { font-size: 13px; text-align: right; }
+.entries { display: flex; flex-direction: column; gap: 8px; }
+.entry {
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none;
+}
+.entry.gym { border-left: 4px solid var(--accent); }
+.entry.sport { border-left: 4px solid var(--sport); }
+.entry-main { display: flex; flex-direction: column; }
+.entry-main strong { font-size: 17px; }
+.entry-sub { font-size: 14px; }
+.entry-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.cal { padding: 12px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cal-head .btn.small { width: 44px; min-height: 44px; font-size: 22px; padding: 0; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-dow span { text-align: center; font-size: 12px; color: var(--muted); padding: 2px 0; }
+.cal-cell {
+  aspect-ratio: 1 / 1.05; min-height: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border-radius: 10px; border: 1px solid transparent; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; padding: 0;
+}
+.cal-cell.empty { background: transparent; }
+.cal-cell.today { border-color: var(--accent); }
+.cal-cell.sel { background: color-mix(in srgb, var(--accent) 25%, var(--surface-2)); }
+.cal-n { font-size: 15px; font-weight: 600; }
+.cal-dots { display: flex; gap: 3px; min-height: 6px; }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.dot.gym { background: var(--accent); }
+.dot.sport { background: var(--sport); }
+.cal-legend { margin-top: 10px; }
+
+.sport-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sport-btn { min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; padding: 4px; }
+.sport-btn.on { background: var(--sport); color: #fff; border-color: transparent; }
+.sport-btn.more { color: var(--accent); }
+.rpe-chips { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.rpe-chips .chip { min-width: 0; }
+.rpe-desc { margin: 8px 0 0; font-size: 15px; font-weight: 600; min-height: 22px; }
+.dur-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dur-row .field { margin-top: 0; }
+.text-input.num-sm { font-size: 20px; text-align: center; }
+.derived { font-size: 15px; margin: 6px 0; }
+.notes-block { margin-top: 10px; }
+.notes-block p { margin: 4px 0; white-space: pre-wrap; }
+.hist-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.hist-item:first-of-type { border-top: 0; }
+.hist-item h3 { margin: 0 0 4px; }
+.card .row h2 { margin: 0; }
+input[type="date"].text-input, input[type="time"].text-input { min-height: var(--tap); }
+.dur-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dur-row > .field { min-width: 0; }
+.dur-row .text-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.dur-row input[type="date"], .dur-row input[type="time"] { -webkit-appearance: none; appearance: none; }
+
+:root { --sport: #2f6fdb; }
+.entry.sport .tag.ok { background: color-mix(in srgb, var(--sport) 16%, transparent); color: var(--sport); }
+.field-hint { font-size: 13px; color: var(--muted); }
+.field-hint.bad { color: var(--warn); }
+.text-input.invalid { border-color: var(--warn); }
+.soft-warn { font-size: 14px; margin: 6px 0; padding: 8px 10px; border-radius: 10px; color: var(--text); background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); }
+.soft-warn[hidden] { display: none; }

@@ -237,7 +237,7 @@ def main():
             pg.click('#set-keepon'); pg.wait_for_timeout(300)
             check('Opción de mantener la pantalla encendida (desactivada por defecto)', q("return await db.getMeta('keepScreenOn');") is True)
             check('El descanso automático también se controla desde Ajustes', pg.locator('#set-autorest').count() == 1)
-            check('Opción experimental de sonar en silencio, desactivada por defecto', pg.locator('#set-silent').count() == 1 and not pg.is_checked('#set-silent'))
+            check('La opción experimental de sonido en silencio ya no existe', pg.locator('#set-silent').count() == 0)
 
             check('Sin errores de JavaScript', not errors, errors)
             b.close()

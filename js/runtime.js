@@ -7,7 +7,7 @@ import { getMeta } from './db.js';
 import { activeSession, restStatus, updateRest } from './session.js';
 
 let cache = null;
-let settings = { keepOn: false, soundInSilent: false };
+let settings = { keepOn: false };
 const listeners = new Set();
 const fired = new Set();     // señales ya emitidas en esta apertura de la app
 const seen = new Set();      // descansos ya vistos (para no sonar al reabrir con retraso)
@@ -19,7 +19,7 @@ export function onTick(fn) { listeners.add(fn); return () => listeners.delete(fn
 export async function refresh() {
   try {
     cache = await activeSession();
-    settings = { keepOn: await getMeta('keepScreenOn', false), soundInSilent: await getMeta('soundInSilent', false) };
+    settings = { keepOn: await getMeta('keepScreenOn', false) };
   } catch { cache = null; }
   applyWakeLock(!!cache && settings.keepOn);
   tick();
@@ -96,11 +96,6 @@ export function unlockAudio() {
 
 export function beep(kind) {
   if (!audioCtx) return;
-  // Experimental: en Safari, 'playback' permite sonar con el interruptor de silencio,
-  // pero puede pausar la música de otras apps. Solo si el usuario lo activa.
-  const session = navigator.audioSession;
-  const useSession = settings.soundInSilent && session && 'type' in session;
-  try { if (useSession) session.type = 'playback'; } catch {}
   try {
     if (audioCtx.state === 'suspended') audioCtx.resume();
     const tones = kind === 'max' ? [[880, 0, .22], [880, .32, .22], [988, .64, .45]] : [[660, 0, .18], [880, .24, .3]];
@@ -115,10 +110,8 @@ export function beep(kind) {
       o.start(t0 + startAt); o.stop(t0 + startAt + dur + 0.05);
     }
   } catch {}
-  if (useSession) setTimeout(() => { try { session.type = 'auto'; } catch {} }, 1600);
 }
 
-export const audioSessionSupported = () => !!(navigator.audioSession && 'type' in navigator.audioSession);
 
 // --- Pantalla encendida ------------------------------------------------------------------
 

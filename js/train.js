@@ -16,6 +16,7 @@ import {
 } from './session.js';
 import { setMeta } from './db.js';
 import { onTick, restPhase, unlockAudio } from './runtime.js';
+import { rpePicker } from './widgets.js';
 import { EQUIPMENT, LOAD_TYPES, CATEGORIES } from './templates.js';
 
 const ui = { focusItemId: null, anchorItemId: null, drafts: new Map(), unsub: null, sessionId: null, sessionView: false };
@@ -161,21 +162,21 @@ export async function importTemplatesFlow(text) {
 // Sesión
 // ---------------------------------------------------------------------------
 
-function fieldsFor(item, ex) { return item.fields || ex.fields || []; }
+export function fieldsFor(item, ex) { return item.fields || ex.fields || []; }
 
-function unitLabel(field, ex) {
+export function unitLabel(field, ex) {
   if (field === 'load') return ex.loadType === 'perHand' ? 'kg/mano' : ex.loadType === 'added' ? 'kg añadidos' : 'kg';
   return FIELD_DEFS[field].label;
 }
 
-function fmtValue(field, v, ex) {
+export function fmtValue(field, v, ex) {
   if (v == null) return '—';
   if (field === 'time') return formatTime(v);
   if (field === 'load' && ex.loadType === 'added') return (v > 0 ? '+' : v < 0 ? '−' : '') + formatNum(Math.abs(v));
   return formatNum(v);
 }
 
-function summarizeValues(values, ex, fields) {
+export function summarizeValues(values, ex, fields) {
   if (!fields.length) return 'hecho';
   return fields.map(f => {
     const v = values?.[f];
@@ -187,12 +188,12 @@ function summarizeValues(values, ex, fields) {
   }).filter(Boolean).join(' ') || '—';
 }
 
-function summarizeSetGroup(group, ex, fields) {
+export function summarizeSetGroup(group, ex, fields) {
   if (group.length === 1 && (group[0].side === 'both' || group[0].side == null)) return summarizeValues(group[0].values, ex, fields) + (group[0].side === 'both' ? ' (c/lado)' : '');
   return group.map(s => `${s.side === 'L' ? 'I' : 'D'} ${summarizeValues(s.values, ex, fields)}`).join(' · ');
 }
 
-function plannedText(ex, { sets, target = {}, restSec = null, fields }) {
+export function plannedText(ex, { sets, target = {}, restSec = null, fields }) {
   const t = target || {};
   const parts = [];
   const main = fields.filter(f => t[f] != null).map(f => {
@@ -209,11 +210,11 @@ function plannedText(ex, { sets, target = {}, restSec = null, fields }) {
   return parts.join(' · ');
 }
 
-function restText(r) {
+export function restText(r) {
   return Array.isArray(r) ? `${formatTime(r[0])}–${formatTime(r[1])}` : formatTime(r);
 }
 
-function blockText(b) {
+export function blockText(b) {
   const p = [BLOCK_TYPES[b.type] || b.type];
   if (b.rounds) p.push(`${b.rounds} rondas`);
   if (b.type === 'emom' && b.intervalSec) p.push(`cada ${formatTime(b.intervalSec)}`);
@@ -223,7 +224,7 @@ function blockText(b) {
   return p.join(' · ');
 }
 
-function groupBySet(sets) {
+export function groupBySet(sets) {
   const m = new Map();
   for (const s of sets) { if (!m.has(s.setNumber)) m.set(s.setNumber, []); m.get(s.setNumber).push(s); }
   return m;
@@ -305,7 +306,7 @@ async function askNumber(field, current, ex) {
 }
 
 // Editor de una serie. draft: { split, sides: {both|L|R: values}, rir, note, more }
-function setEditor({ ex, item, draft, onChange, compact = false }) {
+export function setEditor({ ex, item, draft, onChange, compact = false }) {
   const fields = fieldsFor(item, ex);
   const stepper = (sideKey, f) => {
     const v = draft.sides[sideKey][f];
@@ -344,12 +345,12 @@ function setEditor({ ex, item, draft, onChange, compact = false }) {
     more);
 }
 
-function draftEntries(draft, ex) {
+export function draftEntries(draft, ex) {
   if (draft.split) return [{ side: 'L', values: { ...draft.sides.L } }, { side: 'R', values: { ...draft.sides.R } }];
   return [{ side: ex.unilateral ? 'both' : null, values: { ...draft.sides.both } }];
 }
 
-function draftFromSaved(group, ex, item) {
+export function draftFromSaved(group, ex, item) {
   const fields = [...fieldsFor(item, ex), ...(ex.optionalFields || [])];
   const pick = v => Object.fromEntries(fields.map(f => [f, v?.[f] ?? null]));
   const split = group.some(s => s.side === 'L' || s.side === 'R');
@@ -514,7 +515,7 @@ function restPanel(session, rerender) {
   return panel;
 }
 
-function formatClock(sec) {
+export function formatClock(sec) {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
@@ -924,18 +925,14 @@ async function undoSubFlow(session, item, subEx, origEx, rerender) {
 async function finishFlow(sessionId, done, total) {
   const session = await get('sessions', sessionId);
   let rpe = null;
-  const rpeNum = el('span', { class: 'num' }, '—');
-  const rpeVal = el('button', { class: 'step-val empty', onclick: (e) => { e.preventDefault(); rpe = null; paint(); } }, rpeNum);
-  const paint = () => { rpeNum.textContent = rpe == null ? '—' : formatNum(rpe); rpeVal.classList.toggle('empty', rpe == null); };
+  const picker = rpePicker(null, v => { rpe = v; }, 'finish-rpe');
   const notes = el('textarea', { class: 'text-input note', rows: '2', placeholder: 'Sensaciones, cambios…' });
   const disc = el('textarea', { class: 'text-input note', rows: '2', placeholder: 'Zona y descripción' });
   const content = el('div', {},
     el('p', {}, `${done} de ${total} series registradas.`),
-    el('p', { class: 'field-label' }, 'Esfuerzo de la sesión (RPE 0–10, opcional)'),
-    el('div', { class: 'stepper-row' },
-      el('button', { class: 'step-btn', onclick: (e) => { e.preventDefault(); rpe = rpe == null ? 5 : Math.max(0, rpe - 1); paint(); } }, '−'),
-      rpeVal,
-      el('button', { class: 'step-btn', onclick: (e) => { e.preventDefault(); rpe = rpe == null ? 5 : Math.min(10, rpe + 1); paint(); } }, '+')),
+    el('p', { class: 'field-label' }, 'Esfuerzo global de la sesión (RPE, opcional)'),
+    picker,
+    el('p', { class: 'muted small-text' }, 'Si prefieres valorarlo más tarde, puedes añadirlo desde el historial.'),
     el('label', { class: 'field' }, 'Notas (opcional)', notes),
     el('label', { class: 'field' }, '¿Alguna molestia? (opcional)', disc),
     el('p', { class: 'muted small-text' }, 'Si una molestia persiste, empeora o te impide apoyar con normalidad, consulta con un profesional.'));

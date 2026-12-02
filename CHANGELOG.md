@@ -2,7 +2,28 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.3.2 · 2/12/2026
+## 0.4.0 · 2/12/2026
+- Nueva pestaña **Historial**:
+  - vista en lista agrupada por semanas (de lunes a domingo, con número de actividades y tiempo total) y vista de calendario mensual con marcas por día (gimnasio en verde azulado, otras actividades en azul); recuerda la última vista usada;
+  - filtros por fechas, deporte, rutina y ejercicio (incluye los ejercicios usados como sustitutos);
+  - marcas de sesión ajustada, con omisiones, con sustitución y corregida.
+- Detalle de cada sesión de gimnasio con lo planificado, lo ajustado y lo realizado diferenciados, las sustituciones y omisiones con su motivo, las molestias anotadas y la lista de cambios.
+- Correcciones posteriores: duración (exacta o aproximada), RPE de la sesión, notas y series (corregir o eliminar). Cada corrección queda registrada y la sesión aparece como «Corregida».
+- Eliminar una sesión o una actividad registrada por error, con confirmación y copia interna previa.
+- Registro de **otras actividades deportivas**:
+  - 13 deportes incluidos y deportes personalizados que se guardan para reutilizarlos;
+  - seis botones de deportes habituales, con orden inicial surf, running, ciclismo, surfskate, pádel y tenis, que se adaptan al uso sin reordenarse cada vez;
+  - obligatorio solo el deporte, la fecha (hoy por defecto) y la duración (exacta o aproximada);
+  - opcionales: hora, RPE, tipo (entrenamiento, competición, recreativa, desplazamiento), frecuencia cardíaca media, notas y datos propios de cada deporte (por ejemplo, olas y condiciones en surf, tipo de práctica en surfskate);
+  - cálculos automáticos que no se guardan como dato: ritmo o distancia en running, velocidad media en ciclismo, ritmo por 100 m en natación; se marcan con ≈ si la duración es aproximada;
+  - running: distancia, ritmo medio (formato min:ss, con aviso si está mal escrito) y desnivel positivo;
+  - si en running se introducen duración, distancia y ritmo y no cuadran, aparece un aviso discreto; los datos se guardan tal cual, sin corregirlos;
+  - un dato no indicado se guarda como desconocido, nunca como cero.
+- El RPE al terminar la sesión usa la escala 0–10 con la descripción de cada nivel.
+- Se elimina la opción experimental de sonar en silencio: en el iPhone no funcionaba.
+- Las copias de seguridad incluyen las actividades y los deportes personalizados.
+
+## 0.3.2 · 2/12/2026 · commit `c37059e`
 - Navegar por toda la app con una sesión en curso, sin terminarla:
   - la barra de pestañas sigue visible;
   - en las demás pantallas aparece un aviso de «sesión en curso», con el descanso y un botón «Volver».

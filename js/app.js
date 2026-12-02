@@ -4,6 +4,7 @@ import { buildExport, exportFileName, exportToBlob, markExported, validateImport
 import { el, toast, sheet, confirmSheet, formatDate, daysSince, formatBytes } from './ui.js';
 import { renderEntrenar, renderSesion, leaveSessionView, importInput } from './train.js';
 import * as runtime from './runtime.js';
+import { renderHistorial, renderSesionDetalle, renderActividad } from './history.js';
 import { activeSession } from './session.js';
 import { getAll } from './db.js';
 
@@ -33,19 +34,26 @@ const routes = {
   inicio: () => renderInicio(),
   entrenar: () => renderEntrenar(render),
   sesion: (id) => renderSesion(id, render),
+  historial: (p, p2, q) => p === 'sesion' ? renderSesionDetalle(p2, render)
+    : p === 'actividad' ? renderActividad(p2, render)
+    : p === 'nueva' ? renderActividad(null, render, q)
+    : renderHistorial(render),
   ajustes: () => renderAjustes(),
 };
 const TAB_OF = { sesion: 'entrenar' };
 
 function currentRoute() {
-  const [r, param] = location.hash.replace(/^#\/?/, '').split('/');
-  return routes[r] ? { name: r, param } : { name: 'inicio' };
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = raw.split('?');
+  const parts = path.split('/');
+  if (!routes[parts[0]]) return { name: 'inicio', query: {} };
+  return { name: parts[0], param: parts[1], param2: parts[2], query: Object.fromEntries(new URLSearchParams(qs || '')) };
 }
 
 let lastRoute = null;
 async function render(keepScroll = false) {
   const r = currentRoute();
-  const key = r.name + '/' + (r.param || '');
+  const key = r.name + '/' + (r.param || '') + '/' + (r.param2 || '');
   if (lastRoute !== key && r.name !== 'sesion') leaveSessionView();
   const same = lastRoute === key;
   lastRoute = key;
@@ -55,7 +63,7 @@ async function render(keepScroll = false) {
   const tab = TAB_OF[r.name] || r.name;
   document.querySelectorAll('.tabbar a').forEach(a => a.setAttribute('aria-current', a.dataset.route === tab ? 'page' : 'false'));
   try {
-    const node = await routes[r.name](r.param);
+    const node = await routes[r.name](r.param, r.param2, r.query);
     view().replaceChildren(node);
     if (keepScroll === true && same) window.scrollTo(0, y);
   } catch (e) {
@@ -193,16 +201,14 @@ async function renderAjustes() {
   // Durante la sesión
   const autoRest = await getMeta('autoRest', true);
   const keepOn = await getMeta('keepScreenOn', false);
-  const soundInSilent = await getMeta('soundInSilent', false);
   const toggle = (id, label, help, value, key) => el('label', { class: 'switch-row' },
     el('span', {}, el('strong', {}, label), el('br'), el('span', { class: 'muted small-text' }, help)),
     el('input', { type: 'checkbox', class: 'switch', id, checked: value, onchange: async (e) => { await setMeta(key, e.target.checked); runtime.refresh(); toast('Guardado'); } }));
   sections.push(el('section', { class: 'card', id: 'sesion' },
     el('h2', {}, 'Durante la sesión'),
     toggle('set-autorest', 'Cronómetro de descanso automático', 'Empieza al confirmar cada serie, si hay descanso previsto.', autoRest, 'autoRest'),
-    toggle('set-silent', 'Sonar aunque el iPhone esté en silencio (experimental)', runtime.audioSessionSupported() ? 'Puede pausar la música de otras apps al sonar la señal.' : 'Este navegador no lo permite.', soundInSilent, 'soundInSilent'),
     toggle('set-keepon', 'Mantener la pantalla encendida', runtime.wakeLockSupported() ? 'Solo mientras hay una sesión en curso. Gasta más batería.' : 'Este navegador no lo permite.', keepOn, 'keepScreenOn'),
-    el('p', { class: 'muted small-text' }, 'El aviso sonoro del descanso solo suena con la app abierta en pantalla. El aviso visual funciona siempre, también en silencio.')));
+    el('p', { class: 'muted small-text' }, 'El aviso sonoro del descanso solo suena con la app abierta en pantalla y sin el modo silencio. El aviso visual funciona siempre.')));
 
   // Rutinas
   const tpls = data.templates.filter(t => !t.archived).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
@@ -532,13 +538,14 @@ async function start() {
     if (name === 'sesion') {
       window.scrollTo(0, 0);
       requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center' }));
-    } else if (param) document.getElementById(param)?.scrollIntoView({ block: 'start' });
+    } else if (name === 'historial') window.scrollTo(0, 0);
+    else if (param) document.getElementById(param)?.scrollIntoView({ block: 'start' });
     else window.scrollTo(0, 0);
   });
   await render();
   const first = currentRoute();
   if (first.name === 'sesion') requestAnimationFrame(() => document.querySelector('.current')?.scrollIntoView({ block: 'center' }));
-  else if (first.param) document.getElementById(first.param)?.scrollIntoView({ block: 'start' });
+  else if (first.param && first.name !== 'historial') document.getElementById(first.param)?.scrollIntoView({ block: 'start' });
   registerSW();
 }
 

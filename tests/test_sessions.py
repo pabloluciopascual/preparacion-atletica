@@ -161,7 +161,8 @@ def main():
 
             # Terminar
             pg.click('#btn-finish'); pg.wait_for_selector('#btn-finish-confirm')
-            pg.locator('dialog.sheet .step-btn').nth(1).click(); pg.locator('dialog.sheet .step-btn').nth(1).click()
+            pg.click('#finish-rpe .chip[data-v="6"]')
+            check('Escala de RPE con descripción del nivel', 'Entre duro y muy duro' in pg.inner_text('#finish-rpe-desc'))
             pg.click('#btn-finish-confirm'); pg.wait_for_selector('.page-header h1'); pg.wait_for_timeout(200)
             sess = q(pg, "return await db.get('sessions', arg);", sid)
             check('Sesión terminada con RPE', sess['status'] == 'complete' and sess['rpe'] == 6, (sess['status'], sess['rpe']))

@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.3.2** (paso 3: descanso, ajustes, omisiones y sustituciones durante la sesión).
+Versión actual: **0.4.0** (paso 4: historial y registro de otras actividades deportivas).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 
@@ -22,6 +22,9 @@ js/templates.js         Formato de rutinas: validación, vista previa, versiones
 js/session.js           Sesiones y series
 js/train.js             Pantallas Entrenar y sesión
 js/runtime.js           Reloj global: descanso, señales, aviso de sesión en curso, pantalla encendida
+js/sports.js            Catálogo de deportes, métricas, cálculos derivados y actividades
+js/widgets.js           Selector de RPE y campo de duración
+js/history.js           Historial: lista, calendario, filtros, detalle, correcciones y actividades
 docs/                   Formato de rutinas y ejemplo
 js/app.js               Pantallas y navegación
 icons/                  Iconos
@@ -52,6 +55,7 @@ Pruebas automáticas (requiere `pip install playwright` y `playwright install ch
 python3 tests/test_app.py        # paso 1: persistencia, offline, copias, convivencia
 python3 tests/test_sessions.py   # paso 2: rutinas y sesiones
 python3 tests/test_adjust.py     # paso 3: descanso, ajustar, omitir, sustituir
+python3 tests/test_history.py    # paso 4: historial y actividades
 python3 tests/test_migration.py  # migraciones y vuelta atrás
 ```
 
@@ -106,4 +110,5 @@ Pruebas: `python3 tests/test_migration.py` simula un formato 2, la migración y 
 
 - iOS puede borrar datos de webs en situaciones de poco espacio; el almacenamiento persistente reduce el riesgo pero no lo elimina. Haz copias periódicas.
 - Las pruebas automáticas usan Chromium. El comportamiento en Safari/iOS (instalación, offline, menú de compartir) se verifica en el teléfono real.
+- El aviso sonoro del descanso no suena con el interruptor de silencio activado ni con la app en segundo plano; el aviso visual funciona siempre.
 - Borrar los datos de sitios web de Safari en Ajustes de iOS o eliminar el icono de la app puede borrar los registros.
