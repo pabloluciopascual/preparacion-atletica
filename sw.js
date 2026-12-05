@@ -4,7 +4,7 @@
 // - No accede a IndexedDB: las actualizaciones no pueden borrar registros.
 // - Para publicar una versión nueva basta con cambiar VERSION (y APP_VERSION en js/config.js).
 
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
 const PREFIX = 'pfa-';
 const CACHE = `${PREFIX}shell-${VERSION}`;
 
@@ -26,6 +26,10 @@ const ASSETS = [
   './js/sports.js',
   './js/widgets.js',
   './js/history.js',
+  './js/zip.js',
+  './js/analysis.js',
+  './js/analysis-doc.js',
+  './js/analysis-ui.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

@@ -7,6 +7,7 @@ import * as runtime from './runtime.js';
 import { renderHistorial, renderSesionDetalle, renderActividad } from './history.js';
 import { activeSession } from './session.js';
 import { getAll } from './db.js';
+import { analysisSection } from './analysis-ui.js';
 
 const STORE_LABELS = {
   meta: 'Ajustes de la app',
@@ -235,6 +236,9 @@ async function renderAjustes() {
       el('summary', {}, 'Contenido actual'),
       countsList(counts, true)),
   ));
+
+  // Exportación para análisis (separada de la copia de seguridad)
+  sections.push(analysisSection());
 
   // Copias internas
   sections.push(el('section', { class: 'card', id: 'internas' },

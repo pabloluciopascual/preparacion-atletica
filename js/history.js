@@ -6,7 +6,7 @@ import { el, toast, sheet, confirmSheet, formatDate } from './ui.js';
 import { createSnapshot } from './backup.js';
 import {
   OMIT_REASONS, ADJUST_REASONS, CORRECTION_REASONS, CHANGE_KINDS, changeKind, logChange, saveSet, unconfirmSet, mutateSession,
-  slotOf, slotModel, sessionLayout, addExerciseToSession, removeAddedExercise,
+  slotOf, slotModel, sessionLayout, addExerciseToSession, removeAddedExercise, setUidOf,
 } from './session.js';
 import {
   setEditor, draftFromSaved, draftEntries, summarizeSetGroup, groupBySet, plannedText, blockText, formatClock, restText, pickExercise,
@@ -537,8 +537,8 @@ async function editHistSet(s, segId, ex, fields, n, group, rerender) {
     const after = setRecord(entries, draft.rir);
     const noteChanged = (draft.note || null) !== (group[0].note || null);
     if (sameJSON(before, after) && !noteChanged) { toast('Sin cambios'); return; }
-    await saveSet({ session: s, segId, exercise: ex, setNumber: n, entries, rir: draft.rir, note: draft.note });
-    await recordCorrection(s.id, segId, 'edit-set', { segId, setNumber: n, before, after, ...why.getValue() });
+    const setUid = await saveSet({ session: s, segId, exercise: ex, setNumber: n, entries, rir: draft.rir, note: draft.note, setUid: setUidOf(group) });
+    await recordCorrection(s.id, segId, 'edit-set', { segId, setNumber: n, setUid, before, after, ...why.getValue() });
     toast('Serie corregida');
   } else if (r === 'delete') {
     const why2 = correctionWhy('hdel-reason');
@@ -546,7 +546,7 @@ async function editHistSet(s, segId, ex, fields, n, group, rerender) {
       actions: [{ label: 'Cancelar', kind: 'ghost', value: false }, { label: 'Eliminar', kind: 'danger', value: true, id: 'hdel-confirm' }] });
     if (!ok) return;
     await unconfirmSet(s, segId, n);
-    await recordCorrection(s.id, segId, 'delete-set', { segId, setNumber: n, before, after: null, ...why2.getValue() });
+    await recordCorrection(s.id, segId, 'delete-set', { segId, setNumber: n, setUid: setUidOf(group), before, after: null, ...why2.getValue() });
     toast('Serie eliminada');
   } else return;
   rerender(true);
@@ -580,8 +580,8 @@ async function addSetAfter(sessionId, segId, ex, fields, rerender) {
     { label: 'Añadir serie', kind: 'primary', value: 'ok', id: 'addset-save' }] });
   if (r !== 'ok') return;
   const entries = draftEntries(draft, ex);
-  await saveSet({ session: s, segId, exercise: ex, setNumber: n, entries, rir: draft.rir, note: draft.note, completedAt: null, addedLater: true, restPlannedSec: null });
-  await recordCorrection(sessionId, segId, 'add-set', { segId, setNumber: n, after: setRecord(entries, draft.rir), ...why.getValue() });
+  const setUid = await saveSet({ session: s, segId, exercise: ex, setNumber: n, entries, rir: draft.rir, note: draft.note, completedAt: null, addedLater: true, restPlannedSec: null });
+  await recordCorrection(sessionId, segId, 'add-set', { segId, setNumber: n, setUid, after: setRecord(entries, draft.rir), ...why.getValue() });
   toast('Serie añadida'); rerender(true);
 }
 

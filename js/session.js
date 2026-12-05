@@ -417,10 +417,18 @@ export async function lastSubstitutionFor(session, item) {
 
 // Guarda una serie (1 registro, o 2 si los lados son distintos) sustituyendo
 // lo que hubiera en esa misma serie. Atómico.
-export async function saveSet({ session, segId, exercise, setNumber, entries, rir = null, note = null, restPlannedSec, completedAt, addedLater = false }) {
+// Identificador estable de una serie (común a sus dos lados). Las series anteriores a la
+// v0.5.0 no lo tienen: se usa el id de su primer registro, que tampoco cambia.
+export function setUidOf(group) {
+  if (!group?.length) return null;
+  return group.find(x => x.setUid)?.setUid ?? [...group].sort((a, b) => sideOrder(a.side) - sideOrder(b.side))[0].id;
+}
+
+export async function saveSet({ session, segId, exercise, setNumber, entries, rir = null, note = null, restPlannedSec, completedAt, addedLater = false, setUid = null }) {
   const all = await getByIndex('sets', 'sessionId', session.id);
   const existing = all.filter(s => s.itemId === segId && s.setNumber === setNumber);
   const at = nowISO();
+  const uid = setUid || setUidOf(existing) || newId();
   const writes = entries.map(e => {
     const prev = existing.find(x => x.side === e.side);
     return { store: 'sets', record: {
@@ -431,6 +439,7 @@ export async function saveSet({ session, segId, exercise, setNumber, entries, ri
       restPlannedSec: restPlannedSec !== undefined ? restPlannedSec : (prev?.restPlannedSec ?? null),
       completedAt: completedAt !== undefined ? completedAt : (prev?.completedAt ?? at), createdAt: prev?.createdAt ?? at, updatedAt: at,
       ...(addedLater || prev?.addedLater ? { addedLater: true } : {}),
+      setUid: uid,
     } };
   });
   const keep = new Set(writes.map(w => w.record.id));
@@ -440,6 +449,7 @@ export async function saveSet({ session, segId, exercise, setNumber, entries, ri
   writes.push({ store: 'sessions', record: { ...fresh, updatedAt: at, lastSetAt: isNew ? at : fresh.lastSetAt } });
   await writeMany(writes, deletes);
   notify();
+  return uid;
 }
 
 export async function unconfirmSet(session, segId, setNumber) {

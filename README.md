@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.4.1** (paso 4: historial, otras actividades deportivas y registro de cambios).
+Versión actual: **0.5.0** (paso 5a: exportación para análisis).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 
@@ -25,6 +25,10 @@ js/runtime.js           Reloj global: descanso, señales, aviso de sesión en cu
 js/sports.js            Catálogo de deportes, métricas, cálculos derivados y actividades
 js/widgets.js           Selector de RPE y campo de duración
 js/history.js           Historial: lista, calendario, filtros, detalle, correcciones y actividades
+js/analysis.js          Exportación para análisis: tablas CSV relacionadas y manifiesto
+js/analysis-doc.js      Documentación (LEEME.md) incluida en cada exportación
+js/analysis-ui.js       Sección «Exportar para análisis» de Ajustes
+js/zip.js               Generador de ZIP sin compresión, sin dependencias
 docs/                   Formato de rutinas y ejemplo
 js/app.js               Pantallas y navegación
 icons/                  Iconos
@@ -57,6 +61,7 @@ python3 tests/test_sessions.py   # paso 2: rutinas y sesiones
 python3 tests/test_adjust.py     # paso 3: descanso, ajustar, omitir, sustituir
 python3 tests/test_history.py    # paso 4: historial y actividades
 python3 tests/test_changes.py    # 0.4.1: registro de cambios y ejercicios añadidos
+python3 tests/test_analysis.py   # 0.5.0: exportación para análisis
 python3 tests/test_migration.py  # migraciones y vuelta atrás
 ```
 

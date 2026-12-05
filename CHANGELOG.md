@@ -2,7 +2,18 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.4.1 · 5/12/2026
+## 0.5.0 · 5/12/2026
+- **Exportar para análisis** (Ajustes): un archivo .zip pensado para analizar el entrenamiento con ChatGPT u otra herramienta. Es independiente de la copia de seguridad, que sigue siendo la única forma de restaurar datos.
+  - Historial completo o un intervalo de fechas. La biblioteca de ejercicios y todas las versiones de las rutinas van siempre completas.
+  - 13 tablas CSV relacionadas por identificadores estables: sesiones, bloques, previsto, objetivos por serie, series, cambios, ejercicios añadidos, actividades, molestias, ejercicios, plantillas, bloques e ítems de plantillas.
+  - `LEEME.md` explica cada tabla y columna, las unidades, los valores posibles, las relaciones y cómo interpretar las cargas (total, por mano, añadida o asistida) y los unilaterales. `manifiesto.json` recoge la versión del formato y de la app, la fecha, el intervalo, la privacidad y las filas de cada tabla.
+  - UTF-8 sin BOM, coma como separador, punto decimal y fechas ISO 8601, sin depender del idioma del teléfono. Celda vacía = desconocido; 0 = cero real. Los datos aproximados y los calculados van marcados o en columnas propias.
+  - Casilla «Incluir molestias y notas» (marcada por defecto). Si se desmarca, el archivo no lleva molestias, motivos de dolor ni ningún texto libre: tampoco las descripciones y notas de las rutinas (en todas sus versiones), sus bloques y ejercicios, ni las notas de la biblioteca. Se conservan los nombres, la estructura y los datos numéricos. El manifiesto y `LEEME.md` indican el alcance y las limitaciones de la exclusión. Los datos de la app no cambian.
+  - Las sesiones descartadas se incluyen identificadas; las sesiones en curso y los registros eliminados no se exportan.
+  - No calcula indicadores ni interpreta los datos.
+- Cada serie tiene ahora un identificador estable (común a sus dos lados), que no cambia aunque se corrija, y las correcciones quedan enlazadas a él.
+
+## 0.4.1 · 5/12/2026 · commit `b7e246d`
 - **Registro de cambios con cuatro tipos claramente diferenciados**:
   - **Ajuste**: cambio deliberado de lo previsto durante el entrenamiento («Ajustar», «+ Añadir serie», añadir ejercicios).
   - **Omisión** y **Sustitución**, como hasta ahora.
