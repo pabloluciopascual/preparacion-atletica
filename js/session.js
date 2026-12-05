@@ -36,6 +36,37 @@ export const OMIT_REASONS = {
   other: 'Otro motivo',
 };
 
+// Motivos opcionales de un ajuste durante la sesión.
+export const ADJUST_REASONS = {
+  pain: 'Molestia o dolor',
+  time: 'Falta de tiempo',
+  equipment: 'Material ocupado o no disponible',
+  fatigue: 'Fatiga excesiva',
+  technique: 'Dificultad técnica',
+  loadLight: 'Carga demasiado ligera',
+  loadHeavy: 'Carga demasiado elevada',
+  other: 'Otro motivo',
+};
+
+// Motivos opcionales de una corrección tras terminar la sesión.
+export const CORRECTION_REASONS = {
+  entryError: 'Error al registrar',
+  forgotten: 'Dato olvidado',
+  otherSource: 'Dato de otra fuente',
+  other: 'Otro',
+};
+
+export const CHANGE_KINDS = { adjust: 'Ajuste', omit: 'Omisión', substitute: 'Sustitución', correction: 'Corrección' };
+
+// Tipo de un cambio, también para los registros anteriores a la v0.4.1 (sin «kind»).
+export function changeKind(e) {
+  if (e.kind) return e.kind;
+  if (e.type === 'omit' || e.type === 'unomit') return 'omit';
+  if (e.type === 'substitute' || e.type === 'unsubstitute') return 'substitute';
+  if (String(e.type).startsWith('edit-') || e.type === 'delete-set') return 'correction';
+  return 'adjust';
+}
+
 // Avisa al resto de la app (cronómetro global, aviso de sesión en curso) de un cambio.
 function notify() { try { window.dispatchEvent(new Event('pfa-session-changed')); } catch {} }
 
@@ -83,8 +114,16 @@ export async function updateSession(session, patch) {
   return mutateSession(session.id, s => Object.assign(s, patch));
 }
 
-function logChange(s, itemId, type, detail = null) {
-  (s.log ||= []).push({ at: nowISO(), itemId, type, detail });
+// Registro de cambios de la sesión. Cada entrada: { id, at, kind, type, itemId, detail,
+// segId?, setNumber?, before?, after?, reason?, note?, phase? }. Una sola copia: el detalle
+// del historial y la lista cronológica leen las mismas entradas.
+export function logChange(s, itemId, type, detail = null, extra = {}) {
+  const e = { id: newId(), at: nowISO(), itemId, type, detail, ...extra };
+  if (!e.kind) e.kind = changeKind(e);
+  if (e.reason == null) delete e.reason;
+  if (!e.note) delete e.note;
+  (s.log ||= []).push(e);
+  return e;
 }
 
 export async function setsOf(sessionId) {
@@ -98,11 +137,80 @@ export const slotOf = segId => String(segId).split('>')[0];
 export const subSegId = (itemId, exerciseId) => `${itemId}>${exerciseId}`;
 
 // ---------------------------------------------------------------------------
+// Ejercicios añadidos (durante la sesión o después). Nunca tocan session.plan:
+// session.added[id] = { id, exerciseId, blockId|null, phase: 'session'|'after', at }.
+// Lo que se fije al añadirlos (series, objetivo, descanso) es un ajuste: session.adjust[id].
+// ---------------------------------------------------------------------------
+
+export const ADDED_BLOCKS = {
+  session: { id: 'added', name: 'Añadidos durante la sesión', type: 'sets', items: [], pseudo: true },
+  after: { id: 'added-after', name: 'Añadidos después', type: 'sets', items: [], pseudo: true },
+};
+
+export function addedItem(a) {
+  return { id: a.id, exerciseId: a.exerciseId, sets: 0, target: {}, restSec: null, optional: true, added: a };
+}
+
+// Bloques en el orden de la sesión, con los ejercicios añadidos al final de su bloque
+// o en las secciones de añadidos si no se eligió bloque.
+export function sessionLayout(session) {
+  const added = Object.values(session.added || {}).sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+  const out = (session.plan?.blocks || []).map(b => ({ block: b, items: [...b.items, ...added.filter(a => a.blockId === b.id).map(addedItem)] }));
+  const known = new Set(out.map(x => x.block.id));
+  for (const phase of ['session', 'after']) {
+    const list = added.filter(a => a.phase === phase && (!a.blockId || !known.has(a.blockId))).map(addedItem);
+    if (list.length) out.push({ block: ADDED_BLOCKS[phase], items: list });
+  }
+  return out;
+}
+
+export async function addExerciseToSession(sessionId, { exerciseId, blockId = null, phase = 'session', sets = null, values = null, restSec = null, reason = null, note = null }) {
+  let newItemId = null;
+  await mutateSession(sessionId, s => {
+    const id = `${blockId || ADDED_BLOCKS[phase].id}/+${newId().slice(0, 8)}`;
+    newItemId = id;
+    (s.added ||= {})[id] = { id, exerciseId, blockId: blockId || null, phase, at: nowISO() };
+    const planned = {};
+    if (phase === 'session') {
+      const a = {};
+      if (sets != null) a.sets = sets;
+      if (restSec != null) a.restSec = restSec;
+      const v = Object.fromEntries(Object.entries(values || {}).filter(([, x]) => x != null));
+      if (Object.keys(v).length) a.seg = { [id]: { target: v } };
+      if (Object.keys(a).length) (s.adjust ||= {})[id] = a;
+      Object.assign(planned, { sets: sets ?? null, restSec: restSec ?? null, values: v });
+    }
+    logChange(s, id, 'add-exercise', null, {
+      kind: phase === 'after' ? 'correction' : 'adjust', phase,
+      after: { exerciseId, blockId: blockId || null, ...planned }, reason, note,
+    });
+    if (phase === 'after') s.correctedAt = nowISO();
+  });
+  return newItemId;
+}
+
+// Retira un ejercicio añadido sin series (añadido por error).
+export async function removeAddedExercise(sessionId, itemId, { phase = 'session' } = {}) {
+  const sets = (await getByIndex('sets', 'sessionId', sessionId)).filter(x => slotOf(x.itemId) === itemId);
+  if (sets.length) throw new Error('Tiene series registradas: elimínalas antes.');
+  return mutateSession(sessionId, s => {
+    const a = s.added?.[itemId];
+    if (!a) return;
+    delete s.added[itemId];
+    if (s.adjust?.[itemId]) delete s.adjust[itemId];
+    logChange(s, itemId, 'remove-exercise', null, { kind: phase === 'after' ? 'correction' : 'adjust', phase, before: { exerciseId: a.exerciseId, blockId: a.blockId } });
+    if (phase === 'after') s.correctedAt = nowISO();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Modelo de un hueco: segmentos, series previstas, pendientes, omisión.
 // ---------------------------------------------------------------------------
 
+// Series previstas del hueco. En un ejercicio añadido sin número de series: null (modo libre).
 export function slotTotal(session, item) {
   const a = session.adjust?.[item.id];
+  if (item.added) return a?.sets ?? null;
   return a?.sets ?? (item.sets + (session.extraSets?.[item.id] || 0));
 }
 
@@ -120,6 +228,7 @@ function groupBySet(sets) {
 // sets: todas las series de la sesión.
 export function slotModel(session, item, sets) {
   const T = slotTotal(session, item);
+  const free = T == null;
   const sub = session.subs?.[item.id] || null;
   const mine = sets.filter(s => slotOf(s.itemId) === item.id);
   const segIds = [item.id];
@@ -134,6 +243,14 @@ export function slotModel(session, item, sets) {
   const omitted = !!session.omits?.[item.id];
   for (const s of segs) {
     if (!s.active) { s.planned = s.done.size; continue; }
+    if (free) {
+      // Modo libre: siempre hay una serie siguiente preparada; sin objetivo.
+      let p = 1; while (s.done.has(p)) p++;
+      s.pending = omitted ? null : p;
+      s.planned = Math.max(p, ...s.done.keys(), 0);
+      s.omittedCount = 0;
+      continue;
+    }
     s.planned = Math.max(s.done.size, T - doneOthers);
     s.pending = null;
     if (!omitted) for (let n = 1; n <= s.planned; n++) if (!s.done.has(n)) { s.pending = n; break; }
@@ -143,8 +260,8 @@ export function slotModel(session, item, sets) {
   const visible = segs.filter(s => s.active || s.done.size);
   const active = segs.find(s => s.active);
   const doneTotal = segs.reduce((a, s) => a + s.done.size, 0);
-  return { T, sub, omitted, omit: session.omits?.[item.id] || null, segs: visible, active, doneTotal,
-    plannedTotal: omitted ? doneTotal : Math.max(T, doneTotal) };
+  return { T, free, sub, omitted, omit: session.omits?.[item.id] || null, segs: visible, active, doneTotal,
+    plannedTotal: omitted || free ? doneTotal : Math.max(T, doneTotal) };
 }
 
 // Lo previsto para una serie de un segmento: plantilla (compatible con el ejercicio),
@@ -165,6 +282,7 @@ export function segmentTarget(session, item, seg, fields, n) {
 export function isAdjusted(session, item) {
   const a = session.adjust?.[item.id];
   if (!a) return false;
+  if (item.added) return true;
   if ('sets' in a || 'restSec' in a) return true;
   return Object.values(a.seg || {}).some(x => Object.keys(x.target || {}).length || Object.keys(x.perSet || {}).length);
 }
@@ -173,36 +291,62 @@ export function isAdjusted(session, item) {
 // Cambios durante la sesión
 // ---------------------------------------------------------------------------
 
-export async function applyAdjust(sessionId, item, segId, { sets, restSec, values, scope }) {
+// Valor previsto vigente de un campo antes de un ajuste (para «antes → ahora»).
+function currentTarget(s, item, segId, scope, k) {
+  const sg = s.adjust?.[item.id]?.seg?.[segId] || {};
+  const base = segId === item.id || k !== 'load' ? item.target?.[k] : undefined;
+  if (scope !== 'all' && sg.perSet?.[scope] && k in sg.perSet[scope]) return sg.perSet[scope][k];
+  if (sg.target && k in sg.target) return sg.target[k];
+  return base ?? null;
+}
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+export async function applyAdjust(sessionId, item, segId, { sets, restSec, values, scope, reason = null, note = null }) {
   return mutateSession(sessionId, s => {
     s.adjust ||= {};
     const a = s.adjust[item.id] ||= {};
-    const changes = {};
-    if (sets !== undefined && sets !== slotTotal(s, item)) { a.sets = sets; changes.sets = sets; }
+    const before = {}, after = {};
+    const curT = slotTotal(s, item);
+    if (sets !== undefined && sets !== curT) {
+      if (sets == null) delete a.sets; else a.sets = sets;
+      before.sets = curT; after.sets = sets;
+    }
     if (restSec !== undefined) {
       const cur = effectiveRest(s, item);
-      if (JSON.stringify(cur) !== JSON.stringify(restSec)) { a.restSec = restSec; changes.restSec = restSec; }
+      if (!same(cur, restSec)) { a.restSec = restSec; before.restSec = cur; after.restSec = restSec; }
     }
-    if (values && Object.keys(values).length) {
+    const changed = {};
+    for (const [k, v] of Object.entries(values || {})) {
+      const cur = currentTarget(s, item, segId, scope, k);
+      if (!same(cur, v)) { changed[k] = v; (before.values ||= {})[k] = cur; (after.values ||= {})[k] = v; }
+    }
+    if (Object.keys(changed).length) {
       a.seg ||= {};
       const sg = a.seg[segId] ||= {};
       if (scope === 'all') {
-        sg.target = { ...(sg.target || {}), ...values };
+        sg.target = { ...(sg.target || {}), ...changed };
         // Un ajuste general sustituye a los ajustes por serie de esos campos.
-        for (const n of Object.keys(sg.perSet || {})) for (const k of Object.keys(values)) delete sg.perSet[n][k];
+        for (const n of Object.keys(sg.perSet || {})) for (const k of Object.keys(changed)) delete sg.perSet[n][k];
       } else {
         sg.perSet ||= {};
-        sg.perSet[scope] = { ...(sg.perSet[scope] || {}), ...values };
+        sg.perSet[scope] = { ...(sg.perSet[scope] || {}), ...changed };
       }
-      changes.values = values; changes.scope = scope; changes.segId = segId;
     }
-    if (Object.keys(changes).length) logChange(s, item.id, 'adjust', changes);
+    if (!Object.keys(a).length) delete s.adjust[item.id];
+    if (Object.keys(after).length) {
+      logChange(s, item.id, 'adjust', { ...after, scope: after.values ? scope : undefined, segId }, {
+        kind: 'adjust', phase: 'session', segId, scope: after.values ? scope : null, before, after, reason, note });
+    }
   });
 }
 
-export async function resetAdjust(sessionId, item) {
+export async function resetAdjust(sessionId, item, { reason = null, note = null } = {}) {
   return mutateSession(sessionId, s => {
-    if (s.adjust?.[item.id]) { delete s.adjust[item.id]; logChange(s, item.id, 'reset'); }
+    if (s.adjust?.[item.id]) {
+      const prev = s.adjust[item.id];
+      delete s.adjust[item.id];
+      logChange(s, item.id, 'reset', null, { kind: 'adjust', phase: 'session', before: structuredClone(prev), after: null, reason, note });
+    }
     if (s.extraSets?.[item.id]) delete s.extraSets[item.id];
   });
 }
@@ -211,30 +355,33 @@ export async function addSet(sessionId, item) {
   return mutateSession(sessionId, s => {
     s.adjust ||= {};
     const a = s.adjust[item.id] ||= {};
-    a.sets = slotTotal(s, item) + 1;
-    logChange(s, item.id, 'adjust', { sets: a.sets });
+    const cur = slotTotal(s, item);
+    a.sets = (cur ?? 0) + 1;
+    logChange(s, item.id, 'adjust', { sets: a.sets }, { kind: 'adjust', phase: 'session', before: { sets: cur }, after: { sets: a.sets } });
   });
 }
 
-export async function omitItem(sessionId, item, { reason, note }) {
+export async function omitItem(sessionId, item, { reason = null, note = null }) {
   return mutateSession(sessionId, s => {
-    (s.omits ||= {})[item.id] = { reason, note: note || null, at: nowISO() };
-    logChange(s, item.id, 'omit', { reason, note: note || null });
+    (s.omits ||= {})[item.id] = { reason: reason || null, note: note || null, at: nowISO() };
+    logChange(s, item.id, 'omit', { reason: reason || null, note: note || null }, { kind: 'omit', phase: 'session', reason: reason || null, note });
   });
 }
 
 export async function restoreItem(sessionId, item) {
   return mutateSession(sessionId, s => {
-    if (s.omits?.[item.id]) { delete s.omits[item.id]; logChange(s, item.id, 'unomit'); }
+    if (s.omits?.[item.id]) { delete s.omits[item.id]; logChange(s, item.id, 'unomit', null, { kind: 'omit', phase: 'session' }); }
   });
 }
 
 export async function substituteItem(sessionId, item, { exerciseId, reason, note, sets, values, restSec }) {
   return mutateSession(sessionId, s => {
     const prev = s.subs?.[item.id];
-    (s.subs ||= {})[item.id] = { exerciseId, originalExerciseId: item.exerciseId, reason, note: note || null, at: nowISO() };
+    (s.subs ||= {})[item.id] = { exerciseId, originalExerciseId: item.exerciseId, reason: reason || null, note: note || null, at: nowISO() };
     if (s.omits?.[item.id]) delete s.omits[item.id];
-    logChange(s, item.id, 'substitute', { exerciseId, from: prev?.exerciseId || item.exerciseId, reason, note: note || null });
+    const from = prev?.exerciseId || item.exerciseId;
+    logChange(s, item.id, 'substitute', { exerciseId, from, reason: reason || null, note: note || null },
+      { kind: 'substitute', phase: 'session', before: { exerciseId: from }, after: { exerciseId }, reason: reason || null, note });
     const a = (s.adjust ||= {})[item.id] ||= {};
     if (sets !== undefined) a.sets = sets;
     if (restSec !== undefined) a.restSec = restSec;
@@ -251,7 +398,7 @@ export async function undoSubstitution(sessionId, item) {
     const cur = s.subs?.[item.id];
     if (!cur) return;
     delete s.subs[item.id];
-    logChange(s, item.id, 'unsubstitute', { exerciseId: cur.exerciseId });
+    logChange(s, item.id, 'unsubstitute', { exerciseId: cur.exerciseId }, { kind: 'substitute', phase: 'session', before: { exerciseId: cur.exerciseId }, after: { exerciseId: item.exerciseId } });
   });
 }
 
@@ -270,7 +417,7 @@ export async function lastSubstitutionFor(session, item) {
 
 // Guarda una serie (1 registro, o 2 si los lados son distintos) sustituyendo
 // lo que hubiera en esa misma serie. Atómico.
-export async function saveSet({ session, segId, exercise, setNumber, entries, rir = null, note = null, restPlannedSec }) {
+export async function saveSet({ session, segId, exercise, setNumber, entries, rir = null, note = null, restPlannedSec, completedAt, addedLater = false }) {
   const all = await getByIndex('sets', 'sessionId', session.id);
   const existing = all.filter(s => s.itemId === segId && s.setNumber === setNumber);
   const at = nowISO();
@@ -282,13 +429,14 @@ export async function saveSet({ session, segId, exercise, setNumber, entries, ri
       blockId: slotOf(segId).split('/')[0], setNumber, side: e.side, values: e.values,
       loadType: exercise.loadType ?? null, rir, note,
       restPlannedSec: restPlannedSec !== undefined ? restPlannedSec : (prev?.restPlannedSec ?? null),
-      completedAt: prev?.completedAt ?? at, createdAt: prev?.createdAt ?? at, updatedAt: at,
+      completedAt: completedAt !== undefined ? completedAt : (prev?.completedAt ?? at), createdAt: prev?.createdAt ?? at, updatedAt: at,
+      ...(addedLater || prev?.addedLater ? { addedLater: true } : {}),
     } };
   });
   const keep = new Set(writes.map(w => w.record.id));
   const deletes = existing.filter(x => !keep.has(x.id)).map(x => ({ store: 'sets', key: x.id }));
   const fresh = await get('sessions', session.id);
-  const isNew = !existing.length;
+  const isNew = !existing.length && completedAt !== null;
   writes.push({ store: 'sessions', record: { ...fresh, updatedAt: at, lastSetAt: isNew ? at : fresh.lastSetAt } });
   await writeMany(writes, deletes);
   notify();
@@ -370,6 +518,8 @@ export function contextKey(block, item, exercise) {
 
 function itemInPlan(session, itemId) {
   for (const b of session.plan?.blocks || []) for (const it of b.items || []) if (it.id === itemId) return { block: b, item: it };
+  const a = session.added?.[itemId];
+  if (a) return { block: (session.plan?.blocks || []).find(b => b.id === a.blockId) || { type: 'sets' }, item: {} };
   return null;
 }
 
@@ -391,10 +541,12 @@ export async function previousFor(exerciseId, excludeSessionId, { templateId = n
     kind = 'sameContext';
   }
   if (!pool.length) return null;
-  const latest = pool.reduce((a, b) => ((a.completedAt || '') > (b.completedAt || '') ? a : b));
+  // Las series añadidas después no tienen hora real: cuentan con la hora de fin de su sesión.
+  const when = x => x.completedAt || sessions.get(x.sessionId)?.endedAt || '';
+  const latest = pool.reduce((a, b) => (when(a) > when(b) ? a : b));
   const sess = sessions.get(latest.sessionId);
   let chosen = pool.filter(s => s.sessionId === sess.id);
-  const firstItem = [...chosen].sort((a, b) => (a.completedAt || '').localeCompare(b.completedAt || ''))[0].itemId;
+  const firstItem = [...chosen].sort((a, b) => when(a).localeCompare(when(b)))[0].itemId;
   chosen = chosen.filter(s => s.itemId === firstItem);
   return { session: sess, kind, sets: chosen.sort((a, b) => a.setNumber - b.setNumber || sideOrder(a.side) - sideOrder(b.side)) };
 }

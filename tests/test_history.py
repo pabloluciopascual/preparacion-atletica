@@ -105,7 +105,7 @@ def main():
             # ---------- Running: formato del ritmo y aviso de incoherencia ----------
             pg.click('#btn-new-activity'); pg.click('.sport-btn[data-sport="running"]'); pg.wait_for_selector('#m-paceSecPerKm')
             pg.fill('#m-paceSecPerKm', '5:75')
-            check('Ritmo con segundos ≥ 60: aviso de formato', 'no válido' in pg.inner_text('#m-paceSecPerKm-hint'))
+            check('Ritmo con segundos ≥ 60: aviso de formato', 'no válido' in pg.inner_text('#m-paceSecPerKm-hint').lower())
             pg.click('#a-type .chip[data-v="training"]')
             check('El texto del ritmo se conserva al tocar otras opciones', pg.input_value('#m-paceSecPerKm') == '5:75')
             pg.fill('#adur-h', '1'); pg.fill('#adur-m', '0'); pg.fill('#m-distanceKm', '10')
@@ -178,7 +178,7 @@ def main():
             # ---------- Detalle de la sesión: tres capas ----------
             pg.click('.entry.gym'); pg.wait_for_selector('#btn-delete-session')
             d = pg.inner_text('#view')
-            check('Detalle: planificado, ajustado y realizado diferenciados', 'Planificado' in d and 'Ajustado' in d and 'Realizado' in d, d[:200])
+            check('Detalle: planificado, ajuste y realizado diferenciados', 'Planificado' in d and 'Ajuste' in d and 'Realizado' in d, d[:200])
             check('Detalle: sustitución y omisión con su motivo', 'Material ocupado' in d and 'Falta de tiempo' in d)
             pg.click('#edit-duration'); pg.fill('#sdur-h', '1'); pg.fill('#sdur-m', '15'); pg.check('#sdur-approx'); pg.click('#sdur-save'); pg.wait_for_timeout(300)
             s = q("return await db.get('sessions', arg);", sid)
@@ -191,7 +191,7 @@ def main():
             check('Corregir una serie desde el historial', reps[0] == 6, reps)
             pg.locator('.set-row.done[data-seg="fuerza/1"]').nth(1).click(); pg.click('#hset-delete'); pg.click('dialog.sheet .btn.danger'); pg.wait_for_timeout(300)
             check('Eliminar una serie desde el historial', len(q("return (await se.setsOf(arg)).filter(s => s.itemId === 'fuerza/1');", sid)) == 1)
-            check('Cambios registrados visibles', 'Cambios registrados' in pg.inner_text('#view'))
+            check('Registro cronológico de cambios visible', 'Registro de cambios' in pg.inner_text('#view'))
             pg.click('.tabbar a[data-route="historial"]'); pg.wait_for_selector('.entry.gym')
             check('La sesión aparece como corregida en la lista', 'Corregida' in pg.inner_text('.entry.gym'))
 

@@ -166,9 +166,9 @@ export function parsePace(text) {
   if (!t) return null;
   const m = t.match(/^(\d{1,2})[:.,'](\d{2})$/);
   if (m) return Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : NaN;
-  if (/[:']/.test(t)) return NaN;
-  const n = Number(t.replace(',', '.'));
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 60) : NaN;
+  // Solo minutos enteros («5» = 5:00). «5,5» es ambiguo (¿5:05?, ¿5:50?): no se acepta.
+  if (/^\d{1,2}$/.test(t)) return Number(t) > 0 ? Number(t) * 60 : NaN;
+  return NaN;
 }
 
 export function formatDuration(min) {

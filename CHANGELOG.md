@@ -2,7 +2,26 @@
 
 Cada versión publicada corresponde a un commit de `main`. Para volver a una versión, consulta antes «Volver a una versión anterior del código» en el README.
 
-## 0.4.0 · 2/12/2026
+## 0.4.1 · 5/12/2026
+- **Registro de cambios con cuatro tipos claramente diferenciados**:
+  - **Ajuste**: cambio deliberado de lo previsto durante el entrenamiento («Ajustar», «+ Añadir serie», añadir ejercicios).
+  - **Omisión** y **Sustitución**, como hasta ahora.
+  - **Corrección**: cualquier cambio después de pulsar «Terminar». Modificar o desconfirmar una serie durante la sesión es registro normal y no deja marca.
+- Cada cambio guarda tipo, elemento afectado, valor anterior y nuevo, fecha y hora, y un motivo y una nota opcionales. Nunca se pide un motivo obligatorio: omitir y sustituir también dejan de exigirlo.
+- Motivos de ajuste: los de omitir más «Carga demasiado ligera» y «Carga demasiado elevada». Motivos de corrección: error al registrar, dato olvidado, dato de otra fuente y otro.
+- En el historial, cada cambio aparece junto a su ejercicio o serie («antes → ahora») y, además, en un registro cronológico plegado al final. Las dos vistas leen los mismos datos.
+- La marca «Corregida» solo aparece al modificar una sesión ya terminada.
+- **Datos olvidados**: después de terminar se pueden añadir series («Añadida después») y ejercicios que no se registraron, en el bloque que indiques o en «Añadidos después». No se inventa la hora, el descanso ni el motivo. Los valores propuestos para una serie olvidada se marcan como «sugerido» hasta que los cambias, y puedes dejar cualquier dato como desconocido o vaciarlos todos.
+- **Añadir ejercicios durante la sesión**, de la biblioteca o nuevos, sin tocar la rutina. Bloque, series, objetivo, descanso, motivo y nota son opcionales:
+  - sin número de series (modo libre) se muestran las hechas, sin objetivo;
+  - con descanso, el cronómetro automático funciona aunque no se fijen series;
+  - lo fijado queda como ajuste de la sesión y se puede cambiar con «Ajustar»;
+  - un ejercicio añadido por error y sin series se puede quitar.
+- Ritmo de running: se escribe con coma (5,30), se muestra como 5:30 al salir del campo y se exigen dos cifras de segundos («5,5» ya no se acepta por ambiguo).
+- Los valores calculados (ritmo, distancia, velocidad) aparecen junto al campo del que salen.
+- Los registros de cambios anteriores se conservan tal cual, sin motivo.
+
+## 0.4.0 · 2/12/2026 · commit `cb1ddc1`
 - Nueva pestaña **Historial**:
   - vista en lista agrupada por semanas (de lunes a domingo, con número de actividades y tiempo total) y vista de calendario mensual con marcas por día (gimnasio en verde azulado, otras actividades en azul); recuerda la última vista usada;
   - filtros por fechas, deporte, rutina y ejercicio (incluye los ejercicios usados como sustitutos);

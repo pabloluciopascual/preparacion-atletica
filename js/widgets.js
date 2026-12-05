@@ -39,3 +39,17 @@ export function durationInput(min, approx, id = 'dur') {
   wrap.inputs = [h, m];
   return wrap;
 }
+
+// Motivo rápido opcional (tocar el elegido lo quita) y nota opcional.
+export function reasonNote(reasons, { id = 'reason', title = 'Motivo (opcional)', notePlaceholder = 'Nota (opcional)', reason = null, note = '' } = {}) {
+  let value = reason;
+  const chips = el('div', { class: 'chips wrap reasons', id: `${id}-chips` });
+  const paint = () => chips.replaceChildren(...Object.entries(reasons).map(([k, label]) =>
+    el('button', { class: `chip ${value === k ? 'on' : ''}`, type: 'button', dataset: { reason: k },
+      onclick: (e) => { e.preventDefault(); value = value === k ? null : k; paint(); } }, label)));
+  paint();
+  const noteEl = el('textarea', { class: 'text-input note', rows: '2', id: `${id}-note`, placeholder: notePlaceholder }, note || '');
+  const wrap = el('div', { class: 'reason-note' }, el('p', { class: 'field-label' }, title), chips, noteEl);
+  wrap.getValue = () => ({ reason: value, note: noteEl.value.trim() || null });
+  return wrap;
+}

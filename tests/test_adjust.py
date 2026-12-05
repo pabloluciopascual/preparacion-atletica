@@ -158,8 +158,7 @@ def main():
             # ---------- Omitir ----------
             focus('Salto horizontal')
             pg.click('#btn-adjust'); pg.click('#btn-adj-omit'); pg.wait_for_selector('#btn-omit-confirm')
-            pg.click('#btn-omit-confirm'); pg.wait_for_timeout(200)
-            check('Omitir exige elegir un motivo', pg.locator('#btn-omit-confirm').count() == 1)
+            check('El motivo de omitir es opcional', 'Motivo (opcional)' in pg.inner_text('dialog.sheet'))
             check('Los seis motivos rápidos', pg.locator('.reasons .chip').count() == 6)
             pg.click('[data-reason="fatigue"]'); pg.fill('dialog.sheet textarea', 'Piernas cargadas'); pg.click('#btn-omit-confirm'); pg.wait_for_timeout(400)
             om = S()['omits']

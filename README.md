@@ -2,7 +2,7 @@
 
 App web instalable (PWA) para registrar entrenamientos. Funciona sin conexión. Los datos se guardan **solo en el dispositivo** (IndexedDB); el código público no contiene datos personales.
 
-Versión actual: **0.4.0** (paso 4: historial y registro de otras actividades deportivas).
+Versión actual: **0.4.1** (paso 4: historial, otras actividades deportivas y registro de cambios).
 
 Las rutinas no forman parte del código: se importan desde un archivo `.json` con el formato descrito en [`docs/FORMATO-PLANTILLAS.md`](docs/FORMATO-PLANTILLAS.md). Ejemplo genérico: [`docs/ejemplo-plantillas.json`](docs/ejemplo-plantillas.json).
 
@@ -56,6 +56,7 @@ python3 tests/test_app.py        # paso 1: persistencia, offline, copias, conviv
 python3 tests/test_sessions.py   # paso 2: rutinas y sesiones
 python3 tests/test_adjust.py     # paso 3: descanso, ajustar, omitir, sustituir
 python3 tests/test_history.py    # paso 4: historial y actividades
+python3 tests/test_changes.py    # 0.4.1: registro de cambios y ejercicios añadidos
 python3 tests/test_migration.py  # migraciones y vuelta atrás
 ```
 
